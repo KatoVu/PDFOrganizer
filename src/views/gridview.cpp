@@ -50,8 +50,6 @@ void GridView::buildUi()
             this, &GridView::showContextMenu);
     connect(m_listView, &QListView::activated,
             this, &GridView::onActivated);
-    connect(m_listView, &QListView::doubleClicked,
-            this, &GridView::onActivated);
     connect(m_listView->selectionModel(), &QItemSelectionModel::currentChanged,
             this, [this](const QModelIndex& current, const QModelIndex&) {
                 if (!current.isValid()) return;

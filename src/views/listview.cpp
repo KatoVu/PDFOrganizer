@@ -69,7 +69,6 @@ void ListView::buildUi()
             this, &ListView::showContextMenu);
 
     connect(m_tableView, &QTableView::activated, this, &ListView::onActivated);
-    connect(m_tableView, &QTableView::doubleClicked, this, &ListView::onActivated);
     connect(m_tableView->selectionModel(), &QItemSelectionModel::currentRowChanged,
             this, [this](const QModelIndex& current, const QModelIndex&) {
                 if (!current.isValid()) return;
