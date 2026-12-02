@@ -612,6 +612,12 @@ void MainWindow::connectSignals() {
   connect(m_api, &ApiClient::errorOccurred, this, &MainWindow::onApiError);
   connect(m_api, &ApiClient::sessionExpired, this,
           &MainWindow::onSessionExpired);
+  // Each refresh hands out a new refresh token; store it so a long-running
+  // session doesn't come back on the original sign-in token after 30 days.
+  connect(m_api, &ApiClient::authenticatedChanged, this, [this](bool signedIn) {
+    if (signedIn)
+      saveSession();
+  });
   // Someone else changed something shared, so this machine's ahead/behind
   // counts are stale — the indicators say so without anyone clicking anything.
   connect(m_api, &ApiClient::remoteEvent, this, &MainWindow::onRemoteEvent);

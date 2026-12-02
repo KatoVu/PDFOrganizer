@@ -229,6 +229,8 @@ private:
     QString               m_refreshToken;
     ApiUser               m_user;
     bool                  m_refreshing = false;
+    /// Everyone waiting on the refresh in flight; one refresh serves them all.
+    QList<std::pair<VoidHandler, ErrorHandler>> m_refreshWaiters;
     QWebSocket*           m_webSocket = nullptr;
     /// Set when the socket drops while signed in, cleared (and backOnline()
     /// emitted) on the reconnect that follows — so the very first connect

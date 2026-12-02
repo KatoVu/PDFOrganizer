@@ -1,5 +1,7 @@
 #include "apiclient.h"
 
+#include <utility>
+
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -248,8 +250,7 @@ void ApiClient::finish(QNetworkReply *reply, const PendingRequest &request) {
     return;
   }
 
-  if (status == 401 && request.mayRetry && !m_refreshToken.isEmpty() &&
-      !m_refreshing) {
+  if (status == 401 && request.mayRetry && !m_refreshToken.isEmpty()) {
     retryAfterRefresh(request);
     return;
   }
@@ -275,17 +276,8 @@ void ApiClient::retryAfterRefresh(const PendingRequest &request) {
   PendingRequest replay = request;
   replay.mayRetry = false; // one attempt only, never a refresh loop
 
-  refreshSession([this, replay]() { dispatch(replay); },
-                 [this, replay](const ApiError &) {
-                   clearSession();
-                   emit sessionExpired();
-                   ApiError expired;
-                   expired.httpStatus = 401;
-                   expired.code = QString::fromLatin1(ApiError::Unauthorized);
-                   expired.message = QStringLiteral(
-                       "Your session has expired. Sign in again.");
-                   report(replay.onError, expired);
-                 });
+  // Sign-out on a rejected token is handled once, in refreshSession().
+  refreshSession([this, replay]() { dispatch(replay); }, replay.onError);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -346,19 +338,33 @@ void ApiClient::refreshSession(VoidHandler onOk, ErrorHandler onError) {
     return;
   }
 
+  // Requests that 401 together (e.g. the notes poll alongside a click) all
+  // wait on one refresh instead of the losers signing the user out.
+  m_refreshWaiters.append({std::move(onOk), std::move(onError)});
+  if (m_refreshing)
+    return;
+
   m_refreshing = true;
   QJsonObject body{{QStringLiteral("refresh_token"), m_refreshToken}};
   send(
       "POST", QStringLiteral("/auth/refresh"), body, true,
-      [this, onOk](const QJsonDocument &doc) {
+      [this](const QJsonDocument &doc) {
         m_refreshing = false;
         applySession(objectFrom(doc));
-        if (onOk)
-          onOk();
+        for (const auto &waiter : std::exchange(m_refreshWaiters, {}))
+          if (waiter.first)
+            waiter.first();
       },
-      [this, onError](const ApiError &error) {
+      [this](const ApiError &error) {
         m_refreshing = false;
-        report(onError, error);
+        // Only a rejected token ends a live session; a network blip does not.
+        const bool expire = error.isAuthFailure() && isAuthenticated();
+        if (expire)
+          clearSession();
+        for (const auto &waiter : std::exchange(m_refreshWaiters, {}))
+          report(waiter.second, error);
+        if (expire)
+          emit sessionExpired();
       },
       /*mayRetry=*/false);
 }
@@ -858,24 +864,14 @@ void ApiClient::dispatchDownload(const QString &path, const QString &localPath,
           return;
         }
 
-        if (status == 401 && mayRetry && !m_refreshToken.isEmpty() &&
-            !m_refreshing) {
+        if (status == 401 && mayRetry && !m_refreshToken.isEmpty()) {
           target->cancelWriting();
           refreshSession(
               [this, path, localPath, onOk, onError]() {
                 dispatchDownload(path, localPath, onOk, onError,
                                  /*mayRetry=*/false);
               },
-              [this, onError](const ApiError &) {
-                clearSession();
-                emit sessionExpired();
-                ApiError expired;
-                expired.httpStatus = 401;
-                expired.code = QString::fromLatin1(ApiError::Unauthorized);
-                expired.message =
-                    QStringLiteral("Your session has expired. Sign in again.");
-                report(onError, expired);
-              });
+              onError);
           return;
         }
 
