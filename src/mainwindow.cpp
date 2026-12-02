@@ -327,6 +327,14 @@ void MainWindow::initMenuBar() {
   connect(gridViewAct, &QAction::triggered, this,
           &MainWindow::switchToGridView);
 
+  viewMenu->addSeparator();
+  QAction *findAct = viewMenu->addAction(QStringLiteral("&Find…"));
+  findAct->setShortcut(QKeySequence::Find);
+  connect(findAct, &QAction::triggered, this, [this]() {
+    m_searchEdit->setFocus(Qt::ShortcutFocusReason);
+    m_searchEdit->selectAll();
+  });
+
   // ── Tags ──────────────────────────────────────────────────────────────────
   QMenu *tagMenu = menuBar()->addMenu(QStringLiteral("&Tags"));
   QAction *tagMgrAct = tagMenu->addAction(QStringLiteral("&Manage Tags…"));
