@@ -225,8 +225,9 @@ def test_a_deleted_group_is_hidden_from_everyone_until_restored(alice, bob):
     assert bob.get(f"/groups/{group_id}/files").status_code == 404
     assert bob.get("/tags").json() == []
     assert bob.post("/groups/join", json={"share_code": code}).status_code == 404
-    # Only the owner sees it as restorable, and only the owner may restore it.
-    assert bob.get("/groups/deleted").json() == []
+    # Members see it pending, so their folders can wait; only the owner restores.
+    pending = bob.get("/groups/deleted").json()
+    assert [(g["id"], g["my_role"]) for g in pending] == [(group_id, "member")]
     assert bob.post(f"/groups/{group_id}/restore").status_code == 403
 
     assert alice.post(f"/groups/{group_id}/restore").status_code == 200

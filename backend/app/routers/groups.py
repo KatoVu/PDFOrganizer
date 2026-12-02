@@ -115,18 +115,18 @@ def list_groups(user: CurrentUser, db: DbSession) -> list[GroupOut]:
 
 @router.get("/deleted", response_model=list[GroupOut])
 def list_deleted_groups(user: CurrentUser, db: DbSession) -> list[GroupOut]:
-    """Groups this user owns that are pending deletion and can still be restored."""
+    """Groups this user belongs to that are pending deletion.
+
+    Members see them too, so their folders can wait for a possible restore
+    instead of moving on to a new group. Only the owner may restore.
+    """
     rows = db.execute(
-        select(Group)
+        select(Group, GroupMember.role)
         .join(GroupMember, GroupMember.group_id == Group.id)
-        .where(
-            GroupMember.user_id == user.id,
-            GroupMember.role == ROLE_OWNER,
-            Group.deleted_at.is_not(None),
-        )
+        .where(GroupMember.user_id == user.id, Group.deleted_at.is_not(None))
         .order_by(Group.deleted_at.desc())
-    ).scalars()
-    return [_to_out(db, group, ROLE_OWNER) for group in rows]
+    ).all()
+    return [_to_out(db, group, role) for group, role in rows]
 
 
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
