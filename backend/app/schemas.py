@@ -70,6 +70,14 @@ class GroupOut(BaseModel):
     # The string to hand a teammate so they can join. ``None`` for a personal
     # group, which nobody else may join.
     share_code: str | None = None
+    # Only set on a group pending deletion: when it was deleted, and when it
+    # will be purged for good unless the owner restores it first.
+    deleted_at: datetime | None = None
+    purge_at: datetime | None = None
+
+
+class OwnerTransfer(BaseModel):
+    user_id: int
 
 
 class GroupJoin(BaseModel):

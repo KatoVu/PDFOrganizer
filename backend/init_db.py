@@ -95,10 +95,22 @@ def backfill_share_codes() -> int:
     return filled
 
 
+def add_group_deleted_at() -> None:
+    """Add ``groups.deleted_at`` (soft delete) to a database that predates it."""
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE groups ADD COLUMN IF NOT EXISTS "
+                "deleted_at TIMESTAMP WITH TIME ZONE"
+            )
+        )
+
+
 def main() -> int:
     reset = reset_file_identity_schema()
     Base.metadata.create_all(bind=engine)
     filled = backfill_share_codes()
+    add_group_deleted_at()
 
     tables = sorted(inspect(engine).get_table_names())
     print(f"Schema ready on {engine.url.render_as_string(hide_password=True)}")

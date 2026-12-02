@@ -1,7 +1,14 @@
 """Groups and membership.
 
-Owner-only: rename, delete, add member, remove member, rotate the share code.
-Any member: read the group, and everything under files/tags/notes.
+Owner-only: rename, delete, restore, add member, remove member, transfer
+ownership, rotate the share code.
+Any member: read the group, leave it, and everything under files/tags/notes.
+
+Deleting is never immediate. A deleted group is hidden from every member for
+``GROUP_PURGE_AFTER``, during which its owner can restore it untouched; only
+then does :func:`purge_deleted_groups` drop it. An owner who leaves hands the
+group to the longest-standing member instead, so a group only ends up deleted
+when its owner asks for that or is the last one left.
 
 There are two ways into a group. The owner can add someone by email, or anyone
 can redeem the group's **share code** — an opaque random string that is itself
@@ -10,14 +17,17 @@ the authorisation, so it is only ever handed out to people who already belong.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
-from sqlalchemy import delete, func, select
+from datetime import datetime
+
+from fastapi import APIRouter, BackgroundTasks, status
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from ..deps import CurrentUser, DbSession, group_or_404, ownership_or_403
-from ..errors import ApiError, bad_request, conflict, forbidden, not_found
+from ..errors import ApiError, bad_request, forbidden, not_found
 from ..models import (
+    GROUP_PURGE_AFTER,
     ROLE_MEMBER,
     ROLE_OWNER,
     Group,
@@ -26,6 +36,7 @@ from ..models import (
     User,
     new_share_code,
     normalize_share_code,
+    utcnow,
 )
 from ..schemas import (
     GroupCreate,
@@ -34,7 +45,9 @@ from ..schemas import (
     GroupUpdate,
     MemberAdd,
     MemberOut,
+    OwnerTransfer,
 )
+from .ws import notify
 
 router = APIRouter(prefix="/groups", tags=["groups"])
 
@@ -62,7 +75,31 @@ def _to_out(db: Session, group: Group, role: str) -> GroupOut:
         # Withheld for a personal group: it cannot be joined, so a code on
         # screen would only invite someone to try.
         share_code=None if group.is_personal else group.share_code,
+        deleted_at=group.deleted_at,
+        purge_at=group.deleted_at + GROUP_PURGE_AFTER if group.deleted_at else None,
     )
+
+
+def _lock_group(db: Session, group_id: int) -> None:
+    """Serialise membership changes on one group for the rest of the transaction.
+
+    Leaving and handing over ownership both read the roster and then change it;
+    without this, the owner and the last other member leaving at once could each
+    see the other still there and leave the group with nobody in it.
+    """
+    db.execute(select(Group.id).where(Group.id == group_id).with_for_update())
+
+
+def purge_deleted_groups(db: Session, now: datetime | None = None) -> int:
+    """Hard-delete groups whose restore window has passed. Returns how many."""
+    cutoff = (now or utcnow()) - GROUP_PURGE_AFTER
+    # Cascades remove memberships, group_files, tags and notes for each group.
+    # The underlying files rows survive because other groups may reference them.
+    result = db.execute(
+        delete(Group).where(Group.deleted_at.is_not(None), Group.deleted_at < cutoff)
+    )
+    db.commit()
+    return result.rowcount
 
 
 @router.get("", response_model=list[GroupOut])
@@ -70,10 +107,26 @@ def list_groups(user: CurrentUser, db: DbSession) -> list[GroupOut]:
     rows = db.execute(
         select(Group, GroupMember.role)
         .join(GroupMember, GroupMember.group_id == Group.id)
-        .where(GroupMember.user_id == user.id)
+        .where(GroupMember.user_id == user.id, Group.deleted_at.is_(None))
         .order_by(Group.is_personal.desc(), Group.name)
     ).all()
     return [_to_out(db, group, role) for group, role in rows]
+
+
+@router.get("/deleted", response_model=list[GroupOut])
+def list_deleted_groups(user: CurrentUser, db: DbSession) -> list[GroupOut]:
+    """Groups this user owns that are pending deletion and can still be restored."""
+    rows = db.execute(
+        select(Group)
+        .join(GroupMember, GroupMember.group_id == Group.id)
+        .where(
+            GroupMember.user_id == user.id,
+            GroupMember.role == ROLE_OWNER,
+            Group.deleted_at.is_not(None),
+        )
+        .order_by(Group.deleted_at.desc())
+    ).scalars()
+    return [_to_out(db, group, ROLE_OWNER) for group in rows]
 
 
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
@@ -105,7 +158,7 @@ def join_group(payload: GroupJoin, user: CurrentUser, db: DbSession) -> GroupOut
     group = db.execute(
         select(Group).where(Group.share_code == code)
     ).scalar_one_or_none()
-    if group is None:
+    if group is None or group.deleted_at is not None:
         raise ApiError(
             status.HTTP_404_NOT_FOUND,
             "share_code_not_found",
@@ -171,7 +224,13 @@ def rename_group(
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_group(group_id: int, user: CurrentUser, db: DbSession) -> None:
+def delete_group(
+    group_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Hide the group from everyone; its owner can restore it until it is purged."""
     ownership_or_403(db, group_id, user)
     group = db.get(Group, group_id)
     if group is None:
@@ -179,10 +238,33 @@ def delete_group(group_id: int, user: CurrentUser, db: DbSession) -> None:
     if group.is_personal:
         raise bad_request("Your personal group cannot be deleted.")
 
-    # Cascades remove memberships, group_files, tags and notes for this group.
-    # The underlying files rows survive because other groups may reference them.
-    db.delete(group)
+    group.deleted_at = utcnow()
     db.commit()
+    notify(background_tasks, group_id, "group_deleted", actor_id=user.id)
+
+
+@router.post("/{group_id}/restore", response_model=GroupOut)
+def restore_group(
+    group_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> GroupOut:
+    # Not ownership_or_403: that treats a deleted group as missing, which is
+    # exactly the state this endpoint exists for.
+    member = db.get(GroupMember, {"group_id": group_id, "user_id": user.id})
+    group = db.get(Group, group_id)
+    if member is None or group is None:
+        raise not_found("That group")
+    if member.role != ROLE_OWNER:
+        raise forbidden("Only the group owner can restore it.")
+
+    if group.deleted_at is not None:
+        group.deleted_at = None
+        db.commit()
+        db.refresh(group)
+        notify(background_tasks, group_id, "group_restored", actor_id=user.id)
+    return _to_out(db, group, ROLE_OWNER)
 
 
 # ── Membership ────────────────────────────────────────────────────────────────
@@ -256,18 +338,43 @@ def add_member(
     "/{group_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT
 )
 def remove_member(
-    group_id: int, user_id: int, user: CurrentUser, db: DbSession
+    group_id: int,
+    user_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
 ) -> None:
+    """Remove a member, or leave. An owner leaving hands the group on.
+
+    The new owner is whoever has been in the group longest. An owner who is the
+    last one left deletes the group instead — restorably, see ``delete_group``.
+    """
+    # Locked before the roster is read, so the role checked here is still the
+    # caller's role when the change below is written.
+    _lock_group(db, group_id)
     group, caller = group_or_404(db, group_id, user)
 
     # The owner may remove anyone; anyone else may only remove themselves.
     if caller.role != ROLE_OWNER and user_id != user.id:
         raise forbidden("Only the group owner can remove other members.")
+
     if user_id == group.owner_id:
-        raise conflict(
-            "owner_locked",
-            "The group owner cannot be removed. Delete the group instead.",
-        )
+        if group.is_personal:
+            raise bad_request("You cannot leave your personal group.")
+        successor = db.execute(
+            select(GroupMember)
+            .where(GroupMember.group_id == group_id, GroupMember.user_id != user_id)
+            .order_by(GroupMember.joined_at, GroupMember.user_id)
+            .limit(1)
+        ).scalar_one_or_none()
+        if successor is None:
+            # Last one out. The membership stays so the owner can still restore.
+            group.deleted_at = utcnow()
+            db.commit()
+            notify(background_tasks, group_id, "group_deleted", actor_id=user.id)
+            return
+        successor.role = ROLE_OWNER
+        group.owner_id = successor.user_id
 
     result = db.execute(
         delete(GroupMember).where(
@@ -277,3 +384,52 @@ def remove_member(
     if result.rowcount == 0:
         raise not_found("That member")
     db.commit()
+    if user_id == user.id and caller.role == ROLE_OWNER:
+        notify(
+            background_tasks,
+            group_id,
+            "group_owner_changed",
+            owner_id=group.owner_id,
+            actor_id=user.id,
+        )
+
+
+@router.post("/{group_id}/owner", response_model=GroupOut)
+def transfer_ownership(
+    group_id: int,
+    payload: OwnerTransfer,
+    user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
+) -> GroupOut:
+    """Make another member the owner. The caller stays on as a member."""
+    _lock_group(db, group_id)
+    ownership_or_403(db, group_id, user)
+    group = db.get(Group, group_id)
+    assert group is not None
+    if group.is_personal:
+        raise bad_request("Your personal group cannot change hands.")
+    if payload.user_id == user.id:
+        return _to_out(db, group, ROLE_OWNER)
+
+    target = db.get(GroupMember, {"group_id": group_id, "user_id": payload.user_id})
+    if target is None:
+        raise not_found("That member")
+
+    db.execute(
+        update(GroupMember)
+        .where(GroupMember.group_id == group_id, GroupMember.user_id == user.id)
+        .values(role=ROLE_MEMBER)
+    )
+    target.role = ROLE_OWNER
+    group.owner_id = payload.user_id
+    db.commit()
+    db.refresh(group)
+    notify(
+        background_tasks,
+        group_id,
+        "group_owner_changed",
+        owner_id=payload.user_id,
+        actor_id=user.id,
+    )
+    return _to_out(db, group, ROLE_MEMBER)

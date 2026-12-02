@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from ..deps import CurrentUser, DbSession, group_file_or_404, group_or_404
 from ..errors import bad_request, conflict, not_found
-from ..models import FileTag, GroupMember, Tag
+from ..models import FileTag, Group, GroupMember, Tag
 from ..schemas import TagAssign, TagCreate, TagOut, TagSet
 from .ws import notify
 
@@ -61,7 +61,8 @@ def list_all_tags(user: CurrentUser, db: DbSession) -> list[Tag]:
         db.execute(
             select(Tag)
             .join(GroupMember, GroupMember.group_id == Tag.group_id)
-            .where(GroupMember.user_id == user.id)
+            .join(Group, Group.id == Tag.group_id)
+            .where(GroupMember.user_id == user.id, Group.deleted_at.is_(None))
             .order_by(Tag.name)
         )
         .scalars()
