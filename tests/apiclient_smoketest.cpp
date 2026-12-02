@@ -716,6 +716,45 @@ int main(int argc, char** argv)
         });
     });
 
+    // ── Ownership and restorable deletion ────────────────────────────────────
+    out << Qt::endl << "ownership" << Qt::endl;
+    int doomedId = -1;
+    await("alice creates a group and hands it to carol", [&](auto done) {
+        alice.createGroup(QStringLiteral("Doomed"), [&, done](const ApiGroup& g) {
+            doomedId = g.id;
+            alice.addMember(doomedId, carolEmail, [&, done](const ApiMember& m) {
+                alice.transferOwnership(doomedId, m.userId,
+                                        [&, done](const ApiGroup& moved) {
+                    check(moved.ownerId == m.userId, "carol is the new owner");
+                    check(!moved.isOwner(), "alice is now a member");
+                    // And back, so alice can delete it below.
+                    carol.transferOwnership(doomedId, alice.currentUser().id,
+                                            [&, done](const ApiGroup&) { done(); });
+                });
+            });
+        });
+    });
+
+    await("a deleted group is listed for restore", [&](auto done) {
+        alice.deleteGroup(doomedId, [&, done]() {
+            alice.listDeletedGroups([&, done](const QList<ApiGroup>& groups) {
+                check(groups.size() == 1 && groups.first().id == doomedId,
+                      "the deleted group is pending");
+                check(!groups.isEmpty() && groups.first().purgeAt.isValid(),
+                      "it carries a purge date");
+                done();
+            });
+        });
+    });
+
+    await("restoring brings it back", [&](auto done) {
+        alice.restoreGroup(doomedId, [&, done](const ApiGroup& g) {
+            check(!g.deletedAt.isValid(), "restored group is live");
+            // Deleted again so the session check below still counts three.
+            alice.deleteGroup(doomedId, [&, done]() { done(); });
+        });
+    });
+
     // ── Session refresh ───────────────────────────────────────────────────────
     out << Qt::endl << "session" << Qt::endl;
     ApiClient restored;

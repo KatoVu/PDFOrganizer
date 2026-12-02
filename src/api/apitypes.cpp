@@ -111,6 +111,8 @@ ApiGroup ApiGroup::fromJson(const QJsonObject& obj)
     group.fileCount   = obj.value(QStringLiteral("file_count")).toInt();
     group.createdAt   = parseTimestamp(obj.value(QStringLiteral("created_at")));
     group.shareCode   = obj.value(QStringLiteral("share_code")).toString();
+    group.deletedAt   = parseTimestamp(obj.value(QStringLiteral("deleted_at")));
+    group.purgeAt     = parseTimestamp(obj.value(QStringLiteral("purge_at")));
     return group;
 }
 

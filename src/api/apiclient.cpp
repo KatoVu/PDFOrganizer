@@ -419,6 +419,40 @@ void ApiClient::deleteGroup(int groupId, VoidHandler onOk,
       std::move(onError));
 }
 
+void ApiClient::listDeletedGroups(Handler<QList<ApiGroup>> onOk,
+                                  ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/deleted"), {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(listFrom<ApiGroup>(doc));
+      },
+      std::move(onError));
+}
+
+void ApiClient::restoreGroup(int groupId, Handler<ApiGroup> onOk,
+                             ErrorHandler onError) {
+  send(
+      "POST", QStringLiteral("/groups/%1/restore").arg(groupId), {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiGroup::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::transferOwnership(int groupId, int userId,
+                                  Handler<ApiGroup> onOk, ErrorHandler onError) {
+  send(
+      "POST", QStringLiteral("/groups/%1/owner").arg(groupId),
+      QJsonObject{{QStringLiteral("user_id"), userId}}, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiGroup::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
 void ApiClient::joinGroup(const QString &shareCode, Handler<ApiGroup> onOk,
                           ErrorHandler onError) {
   send(

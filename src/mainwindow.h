@@ -139,6 +139,8 @@ private slots:
     void onRenameGroup();
     void onInviteMember();
     void onLeaveGroup();
+    void onDeleteGroupForEveryone();
+    void showDeletedGroups();
     void onSyncGroup();
 
     // ── Sharing a group by code ───────────────────────────────────────────────
@@ -190,6 +192,7 @@ private:
     /// and never against themselves.
     QWidget* buildMemberRow(const ApiMember& member, const ApiGroup& group);
     void removeMember(const ApiMember& member);
+    void makeOwner(const ApiMember& member);
 
     /// One note, with Edit/Delete shown only when the signed-in user wrote it.
     QWidget* buildNoteBubble(const ApiNote& note);
@@ -581,6 +584,8 @@ private:
     QAction*         m_signInAction  = nullptr;
     QAction*         m_signOutAction = nullptr;
     QAction*         m_joinFolderAction = nullptr;
+    QAction*         m_deletedGroupsAction = nullptr;
+    QAction*         m_deleteGroupAction = nullptr;
     QAction*         m_rotateCodeAction = nullptr;
 
     // ── Status bar ────────────────────────────────────────────────────────────
@@ -607,6 +612,9 @@ private:
 
     // ── Backend state ─────────────────────────────────────────────────────────
     QList<ApiGroup>  m_groups;
+    /// Groups this user owns that are pending deletion. Their folders keep
+    /// their links, so a restore picks up exactly where things were.
+    QSet<int>        m_deletedGroupIds;
     QList<ApiNote>   m_notes;          ///< Notes for the selected file
     QList<ApiMember> m_members;        ///< Roster of the active group
     /// Directories whose files are being registered right now, so overlapping

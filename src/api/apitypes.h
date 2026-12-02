@@ -84,6 +84,9 @@ struct ApiGroup
     /// itself the permission, so treat it like a password. Empty for a personal
     /// group, which nobody else may join.
     QString   shareCode;
+    /// Set only on a group pending deletion (see ApiClient::listDeletedGroups).
+    QDateTime deletedAt;
+    QDateTime purgeAt;
 
     [[nodiscard]] bool isValid() const { return id >= 0; }
     [[nodiscard]] bool isOwner() const { return myRole == QLatin1String("owner"); }
@@ -221,6 +224,7 @@ struct ApiRemoteEvent
     static constexpr auto NoteUpdated     = "note_updated";
     static constexpr auto NoteDeleted     = "note_deleted";
     static constexpr auto FileTagsChanged = "file_tags_changed";
+    static constexpr auto GroupDeleted    = "group_deleted";
 
     [[nodiscard]] bool isValid() const { return !type.isEmpty(); }
     /// True for anything that changes the group's tag vocabulary or a file's
@@ -228,6 +232,8 @@ struct ApiRemoteEvent
     [[nodiscard]] bool touchesTags() const { return type.startsWith(QLatin1String("tag_")) ||
                                                     type == QLatin1String(FileTagsChanged); }
     [[nodiscard]] bool touchesNotes() const { return type.startsWith(QLatin1String("note_")); }
+    /// Deleted, restored, or changed hands: the group list itself moved.
+    [[nodiscard]] bool touchesGroup() const { return type.startsWith(QLatin1String("group_")); }
     [[nodiscard]] bool touchesFiles() const { return type.startsWith(QLatin1String("file_")) &&
                                                      type != QLatin1String(FileTagsChanged); }
 
