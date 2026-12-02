@@ -40,6 +40,10 @@ public:
     /// Request a thumbnail for @p filePath (no-op if already generated).
     void requestThumbnail(const QString& filePath);
 
+    /// Rename on disk and carry tags/identity over. @p newName may omit
+    /// ".pdf". Returns the new path, or an empty string with @p error set.
+    QString renameFile(const QString& oldPath, QString newName, QString* error);
+
     /// Request thumbnails for all visible files (e.g. when switching to grid view).
     void requestVisibleThumbnails();
 

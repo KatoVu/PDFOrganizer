@@ -1,5 +1,6 @@
 #include "gridview.h"
 #include "models/pdfmodel.h"
+#include "utils/pdfopener.h"
 #include "utils/searchfilterproxy.h"
 #include "delegates/griddelegate.h"
 #include <QListView>
@@ -100,6 +101,9 @@ void GridView::showContextMenu(const QPoint& pos)
     QMenu menu(this);
     QAction* openAct = menu.addAction(QStringLiteral("Open PDF"));
     menu.addSeparator();
+    QAction* revealAct = menu.addAction(QStringLiteral("Show in File Manager"));
+    menu.addSeparator();
+    QAction* renameAct = menu.addAction(QStringLiteral("Rename…"));
     QAction* tagAct  = menu.addAction(QStringLiteral("Edit Tags…"));
     menu.addSeparator();
     QAction* removeAct = menu.addAction(QStringLiteral("Remove from Group…"));
@@ -112,6 +116,10 @@ void GridView::showContextMenu(const QPoint& pos)
 
     if (chosen == openAct)
         emit fileActivated(path);
+    else if (chosen == revealAct)
+        PdfOpener::reveal(path);
+    else if (chosen == renameAct)
+        emit renameFileRequested(path);
     else if (chosen == tagAct)
         emit editTagsRequested(path);
     else if (chosen == removeAct)

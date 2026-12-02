@@ -122,6 +122,7 @@ private slots:
     /// a shared copy; a PDF that merely disappeared from disk is re-downloaded
     /// by the next sync instead.
     void onRemoveFileRequested(const QString& filePath);
+    void onRenameFileRequested(const QString& filePath);
     void onPdfOpened       (const QString& filePath, const QDateTime& when);
     void onFileSelected    (const QString& filePath);
 

@@ -1,6 +1,7 @@
 #include "folderpanel.h"
 #include "models/foldermodel.h"
 #include "models/tagmodel.h"
+#include "utils/pdfopener.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QTreeView>
@@ -92,8 +93,13 @@ void FolderPanel::buildUi()
                 const QString path = idx.data(Qt::UserRole).toString();
 
                 QMenu menu(this);
+                QAction* openAct = menu.addAction(QStringLiteral("Open in File Manager"));
+                menu.addSeparator();
                 QAction* removeAct = menu.addAction(QStringLiteral("Remove Folder"));
-                if (menu.exec(m_folderTree->viewport()->mapToGlobal(pos)) == removeAct)
+                const QAction* chosen = menu.exec(m_folderTree->viewport()->mapToGlobal(pos));
+                if (chosen == openAct)
+                    PdfOpener::reveal(path);
+                else if (chosen == removeAct)
                     emit removeFolderRequested(path);
             });
 
