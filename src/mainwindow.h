@@ -591,6 +591,8 @@ private:
     /// to date. Non-modal on purpose: being out of sync is a fact to report,
     /// not a decision to demand.
     QPushButton*     m_syncBanner  = nullptr;
+    QPushButton*     m_undoRemoveBtn = nullptr;
+    QString          m_undoRemovePath;   ///< Folder the Undo button would restore
     /// Work happening in the background right now ("Removing report.pdf…").
     /// Separate from m_scanLabel so a scan finishing cannot wipe it.
     QLabel*          m_activityLabel = nullptr;

@@ -439,8 +439,27 @@ void MainWindow::initStatusBar() {
     m_transferLabel->setText(QStringLiteral("Stopping after this file…"));
   });
 
+  // Offered for a few seconds after a folder is removed. Removal keeps every
+  // record, so undoing it is just adding the folder back.
+  m_undoRemoveBtn = new QPushButton(QStringLiteral("Undo"), this);
+  m_undoRemoveBtn->setFlat(true);
+  m_undoRemoveBtn->setCursor(Qt::PointingHandCursor);
+  m_undoRemoveBtn->hide();
+  connect(m_undoRemoveBtn, &QPushButton::clicked, this, [this]() {
+    m_undoRemoveBtn->hide();
+    if (m_undoRemovePath.isEmpty())
+      return;
+    m_db->saveFolder(m_undoRemovePath);
+    m_folderModel->addFolder(m_undoRemovePath); // triggers watcher via signal
+    showActivity(QStringLiteral("Restored '%1'")
+                     .arg(QDir(m_undoRemovePath).dirName()),
+                 4000);
+    m_undoRemovePath.clear();
+  });
+
   statusBar()->addWidget(m_statusLabel);
   statusBar()->addWidget(m_activityLabel, 1);
+  statusBar()->addWidget(m_undoRemoveBtn);
   statusBar()->addPermanentWidget(m_transferLabel);
   statusBar()->addPermanentWidget(m_transferBar);
   statusBar()->addPermanentWidget(m_transferStop);
@@ -743,16 +762,14 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   // One watched root now spans many groups — its own directory plus every
   // subdirectory that held a PDF — so all of them are in scope here.
   QStringList affected;
-  QList<int> owned;
-  QList<int> joined;
+  QList<int> groups;
   for (const QString &folder : m_db->mappedFolders()) {
     if (!isWithin(folder, path))
       continue;
     affected << folder;
     const ApiGroup group = groupById(m_db->folderGroupId(folder));
-    if (!group.isValid() || group.isPersonal)
-      continue;
-    (group.isOwner() ? owned : joined) << group.id;
+    if (group.isValid() && !group.isPersonal && !groups.contains(group.id))
+      groups << group.id;
   }
 
   QDialog dlg(this);
@@ -761,40 +778,30 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   auto *layout = new QVBoxLayout(&dlg);
 
   auto *question = new QLabel(
-      QStringLiteral("Stop watching '%1'?\n\nPDF records for this folder and "
-                     "its subfolders are removed from this machine. The files "
-                     "on disk are untouched.")
+      QStringLiteral("Stop watching '%1'?\n\nThe files on disk are untouched, "
+                     "and tags and group links are kept: add the folder again "
+                     "to pick up where you left off.")
           .arg(path),
       &dlg);
   question->setWordWrap(true);
   layout->addWidget(question);
 
-  // Removing the folder locally says nothing about the shared groups, so the
-  // destructive half is opt-in and off by default.
-  QCheckBox *alsoDrop = nullptr;
-  if (!owned.isEmpty() || !joined.isEmpty()) {
-    alsoDrop = new QCheckBox(&dlg);
-    alsoDrop->setChecked(false);
-    if (joined.isEmpty()) {
-      alsoDrop->setText(QStringLiteral("Also delete the %1 shared group(s) "
-                                       "this folder created — removes their "
-                                       "tags and notes for every member")
-                            .arg(owned.size()));
-    } else if (owned.isEmpty()) {
-      alsoDrop->setText(QStringLiteral("Also leave the %1 shared group(s) from "
-                                       "this folder — you lose access to their "
-                                       "tags and notes")
-                            .arg(joined.size()));
-    } else {
-      alsoDrop->setText(
-          QStringLiteral("Also delete the %1 group(s) you created here and "
-                         "leave the %2 you joined")
-              .arg(owned.size())
-              .arg(joined.size()));
-    }
-    alsoDrop->setToolTip(QStringLiteral("Leave unticked to keep sharing; the "
-                                        "groups stay exactly as they are."));
-    layout->addWidget(alsoDrop);
+  // Removing the folder locally says nothing about the shared groups, so
+  // leaving them is opt-in and off by default. Leaving never takes a group from
+  // anyone else: an owner hands it to the longest-standing member, and a group
+  // only goes when its last member leaves — and even then can be restored.
+  QCheckBox *alsoLeave = nullptr;
+  if (!groups.isEmpty()) {
+    alsoLeave = new QCheckBox(
+        QStringLiteral("Also leave the %1 shared group(s) from this folder")
+            .arg(groups.size()),
+        &dlg);
+    alsoLeave->setChecked(false);
+    alsoLeave->setToolTip(QStringLiteral(
+        "Other members keep the group, its tags and notes. If you own it, "
+        "ownership passes to the longest-standing member. A group you are the "
+        "last member of can be restored for 7 days."));
+    layout->addWidget(alsoLeave);
   }
 
   auto *buttons =
@@ -808,20 +815,19 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   if (dlg.exec() != QDialog::Accepted)
     return;
 
-  const bool dropGroups = alsoDrop && alsoDrop->isChecked();
+  const bool leaveGroups = alsoLeave && alsoLeave->isChecked();
 
-  // Remove all PDFs from this folder and its subfolders
+  // Hide this folder's PDFs. Their rows, tags and identities stay, so the same
+  // files come back as they were if the folder is added again.
   const QList<PdfFile> allFiles = m_pdfModel->allFiles();
   for (const PdfFile &f : allFiles) {
     if (isWithin(f.folderPath, path)) {
       m_pdfModel->removeFile(f.filePath);
-      m_db->deleteFile(f.filePath);
+      m_db->deleteFile(f.filePath, /*keepIdentity=*/true);
     }
   }
 
-  m_db->deleteFolder(path);
-  for (const QString &folder : affected)
-    m_db->forgetFolderGroup(folder);
+  m_db->markFolderRemoved(path);
   m_folderModel->removeFolder(path); // triggers watcher via signal
 
   if (isWithin(m_selectedFilePath, path)) {
@@ -832,13 +838,28 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   if (isWithin(m_selectedFolderPath, path))
     m_selectedFolderPath.clear();
 
-  if (dropGroups) {
+  if (leaveGroups) {
+    // A group left is no longer this folder's: forget the link so coming back
+    // does not try to reattach to a group we are not in.
+    for (const QString &folder : affected)
+      m_db->forgetFolderGroup(folder);
     const int myId = m_api->currentUser().id;
-    for (const int groupId : owned)
-      m_api->deleteGroup(groupId, [this]() { reloadGroups(); });
-    for (const int groupId : joined)
-      m_api->removeMember(groupId, myId, [this]() { reloadGroups(); });
+    for (const int groupId : groups)
+      m_api->removeMember(groupId, myId, [this]() { reloadGroups(); },
+                          [this](const ApiError &error) { showError(error); });
   }
+
+  m_undoRemovePath = path;
+  m_undoRemoveBtn->show();
+  const QString message =
+      QStringLiteral("Stopped watching '%1'").arg(QDir(path).dirName());
+  showActivity(message, 10000);
+  QTimer::singleShot(10000, m_undoRemoveBtn, [this, path]() {
+    if (m_undoRemovePath == path) {
+      m_undoRemoveBtn->hide();
+      m_undoRemovePath.clear();
+    }
+  });
 
   refreshDetailPane();
   // These folders no longer have anything to be behind on.

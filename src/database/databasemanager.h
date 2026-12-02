@@ -56,6 +56,10 @@ public:
     QStringList     loadFolders()             const;
     bool            saveFolder  (const QString& path);
     bool            deleteFolder(const QString& path);
+    /// Stop watching @p path but keep everything known about it, so adding the
+    /// same folder again (saveFolder) restores it as it was.
+    bool            markFolderRemoved(const QString& path);
+    bool            isUnderRemovedFolder(const QString& path) const;
 
     // ── Tags ──────────────────────────────────────────────────────────────────
     QStringList     loadTags()                          const;
@@ -66,7 +70,8 @@ public:
     // ── PDF Files ─────────────────────────────────────────────────────────────
     QList<PdfFile>  loadAllFiles()                      const;
     bool            saveFile  (PdfFile& file);           ///< sets file.id on insert
-    bool            deleteFile(const QString& filePath);
+    bool            deleteFile(const QString& filePath, bool keepIdentity = false);
+    int             fileId     (const QString& filePath) const;
     /// Move every row keyed by @p oldPath to @p newPath, keeping id, tags and
     /// uuid. Clears the registered hash so the next scan re-sends the name.
     bool            renameFilePath(const QString& oldPath, const QString& newPath);
@@ -215,7 +220,6 @@ private:
     /// Return the integer id for a tag name, inserting it if necessary.
     int ensureTagId(const QString& name);
     int tagId      (const QString& name) const;
-    int fileId     (const QString& filePath) const;
 
     QSqlDatabase m_db;
     QString      m_connectionName;

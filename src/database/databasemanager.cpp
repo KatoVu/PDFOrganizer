@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QUuid>
+#include "utils/pathutils.h"
 
 DatabaseManager::DatabaseManager(QObject* parent)
     : QObject(parent)
@@ -60,8 +61,9 @@ bool DatabaseManager::createSchema()
         // Root folders
         QStringLiteral(R"(
             CREATE TABLE IF NOT EXISTS folders (
-                id   INTEGER PRIMARY KEY AUTOINCREMENT,
-                path TEXT    NOT NULL UNIQUE
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                path    TEXT    NOT NULL UNIQUE,
+                removed BOOLEAN NOT NULL DEFAULT 0
             )
         )"),
 
@@ -195,6 +197,16 @@ bool DatabaseManager::createSchema()
         }
     }
 
+    // folders.removed arrived with restorable folder removal.
+    if (!m_db.record(QStringLiteral("folders")).contains(
+            QStringLiteral("removed"))) {
+        if (!q.exec(QStringLiteral(
+                "ALTER TABLE folders ADD COLUMN removed BOOLEAN NOT NULL DEFAULT 0"))) {
+            qWarning() << "Could not add folders.removed:"
+                       << q.lastError().text();
+        }
+    }
+
     // deleted_locally and pending_tags were added later
     if (!m_db.record(QStringLiteral("pdf_files")).contains(
             QStringLiteral("deleted_locally"))) {
@@ -239,7 +251,8 @@ bool DatabaseManager::createSchema()
 QStringList DatabaseManager::loadFolders() const
 {
     QStringList result;
-    QSqlQuery q(QStringLiteral("SELECT path FROM folders ORDER BY path"), m_db);
+    QSqlQuery q(QStringLiteral(
+        "SELECT path FROM folders WHERE removed = 0 ORDER BY path"), m_db);
     while (q.next())
         result << q.value(0).toString();
     return result;
@@ -247,10 +260,37 @@ QStringList DatabaseManager::loadFolders() const
 
 bool DatabaseManager::saveFolder(const QString& path)
 {
+    // Re-adding a removed folder brings it back with everything it had.
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("INSERT OR IGNORE INTO folders (path) VALUES (:p)"));
+    q.prepare(QStringLiteral(
+        "INSERT INTO folders (path) VALUES (:p) "
+        "ON CONFLICT(path) DO UPDATE SET removed = 0"));
     q.bindValue(QStringLiteral(":p"), path);
     return q.exec();
+}
+
+bool DatabaseManager::markFolderRemoved(const QString& path)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("UPDATE folders SET removed = 1 WHERE path = :p"));
+    q.bindValue(QStringLiteral(":p"), path);
+    return q.exec();
+}
+
+bool DatabaseManager::isUnderRemovedFolder(const QString& path) const
+{
+    // Inside a removed root and not inside a watched one: a watched root can sit
+    // within a removed one once the outer folder is removed and the inner re-added.
+    bool removed = false;
+    QSqlQuery q(QStringLiteral("SELECT path, removed FROM folders"), m_db);
+    while (q.next()) {
+        if (!isWithin(path, q.value(0).toString()))
+            continue;
+        if (!q.value(1).toBool())
+            return false;
+        removed = true;
+    }
+    return removed;
 }
 
 bool DatabaseManager::deleteFolder(const QString& path)
@@ -339,7 +379,8 @@ bool DatabaseManager::saveFile(PdfFile& file)
                file_name     = excluded.file_name,
                file_size     = excluded.file_size,
                last_modified = excluded.last_modified,
-               page_count    = excluded.page_count
+               page_count    = excluded.page_count,
+               deleted_locally = 0
     )"));
 
     q.bindValue(QStringLiteral(":path"),     file.filePath);
@@ -365,7 +406,7 @@ bool DatabaseManager::saveFile(PdfFile& file)
     return file.id > 0;
 }
 
-bool DatabaseManager::deleteFile(const QString& filePath)
+bool DatabaseManager::deleteFile(const QString& filePath, bool keepIdentity)
 {
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral("UPDATE pdf_files SET deleted_locally = 1 WHERE path = :p"));
@@ -374,7 +415,9 @@ bool DatabaseManager::deleteFile(const QString& filePath)
 
     // The path is gone for good, not merely missing from one scan, so its
     // identity should not linger to be handed to some unrelated later file.
-    forgetFileIdentity(filePath);
+    // A removed folder keeps it: the same file comes back if the folder does.
+    if (!keepIdentity)
+        forgetFileIdentity(filePath);
     return ok;
 }
 
@@ -751,11 +794,16 @@ bool DatabaseManager::forgetFolderGroup(const QString& folderPath)
 
 QStringList DatabaseManager::mappedFolders() const
 {
+    // A removed folder keeps its mapping for when it comes back, but until then
+    // it has nothing to sync and must not be badged or synced into.
     QStringList result;
     QSqlQuery q(QStringLiteral(
         "SELECT folder_path FROM folder_groups ORDER BY folder_path"), m_db);
-    while (q.next())
-        result << q.value(0).toString();
+    while (q.next()) {
+        const QString folder = q.value(0).toString();
+        if (!isUnderRemovedFolder(folder))
+            result << folder;
+    }
     return result;
 }
 
@@ -769,8 +817,14 @@ QString DatabaseManager::folderForGroup(int groupId) const
     q.prepare(QStringLiteral(
         "SELECT folder_path FROM folder_groups WHERE group_id = :g"));
     q.bindValue(QStringLiteral(":g"), groupId);
-    if (q.exec() && q.next())
-        return q.value(0).toString();
+    if (!q.exec())
+        return {};
+    // See mappedFolders(): a removed folder is not this group's folder for now.
+    while (q.next()) {
+        const QString folder = q.value(0).toString();
+        if (!isUnderRemovedFolder(folder))
+            return folder;
+    }
     return {};
 }
 
