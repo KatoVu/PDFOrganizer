@@ -142,8 +142,11 @@ void PdfController::onFileDiscovered(const PdfFile& incoming)
         }
     } else {
         // Brand new file: persist and add to model.
+        // New to the model, but maybe not to the database: a file in a folder
+        // that was removed and added back keeps its row, and with it its tags.
         PdfFile f = incoming;
-        f.tags    = m_db->getFileTags(f.id);   // id still -1 → empty list
+        f.id      = m_db->fileId(f.filePath);
+        f.tags    = m_db->getFileTags(f.id);
         m_db->saveFile(f);                       // sets f.id
         m_model->addFile(f);
     }

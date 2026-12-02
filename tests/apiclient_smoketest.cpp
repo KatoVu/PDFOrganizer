@@ -21,6 +21,8 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <memory>
+
 static int g_failures = 0;
 static QTextStream out(stdout);
 
@@ -712,6 +714,72 @@ int main(int argc, char** argv)
                               "removed member gets 404, not a leak");
                         done();
                     });
+            });
+        });
+    });
+
+    // ── Ownership and restorable deletion ────────────────────────────────────
+    out << Qt::endl << "ownership" << Qt::endl;
+    int doomedId = -1;
+    await("alice creates a group and hands it to carol", [&](auto done) {
+        alice.createGroup(QStringLiteral("Doomed"), [&, done](const ApiGroup& g) {
+            doomedId = g.id;
+            alice.addMember(doomedId, carolEmail, [&, done](const ApiMember& m) {
+                alice.transferOwnership(doomedId, m.userId,
+                                        [&, done](const ApiGroup& moved) {
+                    check(moved.ownerId == m.userId, "carol is the new owner");
+                    check(!moved.isOwner(), "alice is now a member");
+                    // And back, so alice can delete it below.
+                    carol.transferOwnership(doomedId, alice.currentUser().id,
+                                            [&, done](const ApiGroup&) { done(); });
+                });
+            });
+        });
+    });
+
+    await("a deleted group is listed for restore", [&](auto done) {
+        alice.deleteGroup(doomedId, [&, done]() {
+            alice.listDeletedGroups([&, done](const QList<ApiGroup>& groups) {
+                check(groups.size() == 1 && groups.first().id == doomedId,
+                      "the deleted group is pending");
+                check(!groups.isEmpty() && groups.first().purgeAt.isValid(),
+                      "it carries a purge date");
+                carol.listDeletedGroups([&, done](const QList<ApiGroup>& seen) {
+                    check(seen.size() == 1 && !seen.first().isOwner(),
+                          "a member sees it pending, as a member");
+                    done();
+                });
+            });
+        });
+    });
+
+    await("restoring brings it back", [&](auto done) {
+        alice.restoreGroup(doomedId, [&, done](const ApiGroup& g) {
+            check(!g.deletedAt.isValid(), "restored group is live");
+            // Deleted again so the session check below still counts three.
+            alice.deleteGroup(doomedId, [&, done]() { done(); });
+        });
+    });
+
+    await("a removed member is told over the socket", [&](auto done) {
+        alice.createGroup(QStringLiteral("Kick"), [&, done](const ApiGroup& g) {
+            const int kickId = g.id;
+            alice.addMember(kickId, carolEmail, [&, done, kickId](const ApiMember& m) {
+                const int carolId = m.userId;
+                auto heard = std::make_shared<QMetaObject::Connection>();
+                *heard = QObject::connect(
+                    &carol, &ApiClient::remoteEvent,
+                    [&, done, heard, kickId, carolId](const ApiRemoteEvent& e) {
+                        if (e.type != QLatin1String(ApiRemoteEvent::MemberRemoved) ||
+                            e.groupId != kickId)
+                            return;
+                        QObject::disconnect(*heard);
+                        check(e.userId == carolId, "carol hears she was removed");
+                        // Deleted so the session check below still counts three.
+                        alice.deleteGroup(kickId, [done]() { done(); });
+                    });
+                check(carol.isRealtimeConnected(), "carol's socket is up");
+                alice.removeMember(kickId, carolId, []() {});
             });
         });
     });

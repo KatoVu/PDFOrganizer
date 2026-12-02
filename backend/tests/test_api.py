@@ -141,10 +141,8 @@ def test_owner_manages_membership(alice, bob, carol):
     assert missing.status_code == 404
     assert missing.json()["code"] == "user_not_found"
 
-    # The owner cannot be removed, even by themselves.
-    locked = alice.delete(f"/groups/{group_id}/members/{alice.id}")
-    assert locked.status_code == 409
-    assert locked.json()["code"] == "owner_locked"
+    # A member cannot remove the owner.
+    assert bob.delete(f"/groups/{group_id}/members/{alice.id}").status_code == 403
 
     # Removing a member revokes their access immediately.
     assert alice.delete(f"/groups/{group_id}/members/{bob.id}").status_code == 204
@@ -165,6 +163,215 @@ def test_personal_group_is_protected(alice):
         ).status_code
         == 400
     )
+
+
+# ── Leaving, ownership and deletion ───────────────────────────────────────────
+
+
+def group_ids(account):
+    return {g["id"] for g in account.get("/groups").json()}
+
+
+def test_an_owner_leaving_hands_the_group_to_the_longest_standing_member(
+    alice, bob, carol
+):
+    group_id = shared_group(alice, bob, carol)
+    register_file(alice, group_id)
+
+    assert alice.delete(f"/groups/{group_id}/members/{alice.id}").status_code == 204
+
+    assert group_id not in group_ids(alice)
+    group = bob.get(f"/groups/{group_id}").json()
+    assert group["owner_id"] == bob.id and group["my_role"] == "owner"
+    assert carol.get(f"/groups/{group_id}").json()["my_role"] == "member"
+    # Nothing in the group was lost on the way.
+    assert len(carol.get(f"/groups/{group_id}/files").json()) == 1
+
+
+def test_a_member_leaving_affects_only_them(alice, bob):
+    group_id = shared_group(alice, bob)
+    assert bob.delete(f"/groups/{group_id}/members/{bob.id}").status_code == 204
+    assert group_id not in group_ids(bob)
+    assert alice.get(f"/groups/{group_id}").json()["member_count"] == 1
+
+
+def test_the_last_one_out_deletes_the_group_restorably(alice):
+    group_id = shared_group(alice)
+    register_file(alice, group_id)
+
+    assert alice.delete(f"/groups/{group_id}/members/{alice.id}").status_code == 204
+    assert group_id not in group_ids(alice)
+    assert alice.get(f"/groups/{group_id}/files").status_code == 404
+
+    pending = alice.get("/groups/deleted").json()
+    assert [g["id"] for g in pending] == [group_id]
+    assert pending[0]["purge_at"] is not None
+
+    restored = alice.post(f"/groups/{group_id}/restore")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["deleted_at"] is None
+    assert len(alice.get(f"/groups/{group_id}/files").json()) == 1
+
+
+def test_a_deleted_group_is_hidden_from_everyone_until_restored(alice, bob):
+    group_id = shared_group(alice, bob)
+    register_file(alice, group_id)
+    alice.post(f"/groups/{group_id}/tags", json={"name": "ml"})
+    code = alice.get(f"/groups/{group_id}").json()["share_code"]
+
+    assert alice.delete(f"/groups/{group_id}").status_code == 204
+
+    assert group_id not in group_ids(bob)
+    assert bob.get(f"/groups/{group_id}/files").status_code == 404
+    assert bob.get("/tags").json() == []
+    assert bob.post("/groups/join", json={"share_code": code}).status_code == 404
+    # Members see it pending, so their folders can wait; only the owner restores.
+    pending = bob.get("/groups/deleted").json()
+    assert [(g["id"], g["my_role"]) for g in pending] == [(group_id, "member")]
+    assert bob.post(f"/groups/{group_id}/restore").status_code == 403
+
+    assert alice.post(f"/groups/{group_id}/restore").status_code == 200
+    assert group_id in group_ids(bob)
+    assert [t["name"] for t in bob.get("/tags").json()] == ["ml"]
+
+
+def test_purge_removes_only_groups_past_the_restore_window(alice):
+    from datetime import timedelta
+
+    from app.db import SessionLocal
+    from app.models import GROUP_PURGE_AFTER, Group, utcnow
+    from app.routers.groups import purge_deleted_groups
+
+    old_id = shared_group(alice)
+    recent_id = shared_group(alice)
+    alice.delete(f"/groups/{old_id}")
+    alice.delete(f"/groups/{recent_id}")
+
+    db = SessionLocal()
+    try:
+        db.get(Group, old_id).deleted_at = utcnow() - GROUP_PURGE_AFTER - timedelta(
+            minutes=1
+        )
+        db.commit()
+        assert purge_deleted_groups(db) == 1
+        assert db.get(Group, old_id) is None
+        assert db.get(Group, recent_id) is not None
+    finally:
+        db.close()
+
+    assert alice.post(f"/groups/{old_id}/restore").status_code == 404
+    assert alice.post(f"/groups/{recent_id}/restore").status_code == 200
+
+
+def _expire(group_id):
+    from datetime import timedelta
+
+    from app.db import SessionLocal
+    from app.models import GROUP_PURGE_AFTER, Group, utcnow
+
+    db = SessionLocal()
+    try:
+        db.get(Group, group_id).deleted_at = utcnow() - GROUP_PURGE_AFTER - timedelta(
+            minutes=1
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _purge():
+    from app.db import SessionLocal
+    from app.routers.groups import purge_deleted_groups
+
+    db = SessionLocal()
+    try:
+        return purge_deleted_groups(db)
+    finally:
+        db.close()
+
+
+def test_purge_deletes_blobs_no_other_group_holds(alice, monkeypatch):
+    from app import storage as storage_module
+
+    doomed = shared_group(alice)
+    keeper = shared_group(alice)
+    _stored_file(alice, doomed, monkeypatch)  # HASH_A, uploaded
+    register_file(alice, keeper, content_hash=HASH_A)  # shared with keeper
+    register_file(alice, doomed, content_hash=HASH_B, name="b.pdf")
+
+    deleted: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        storage_module.storage,
+        "delete",
+        lambda file_id, file_name: deleted.append((file_id, file_name)),
+    )
+
+    alice.delete(f"/groups/{doomed}")
+    _expire(doomed)
+    assert _purge() == 1
+
+    # HASH_A is still held by keeper, so its blob stays; HASH_B was never
+    # uploaded, so there is no blob to delete, only its record.
+    assert deleted == []
+    assert len(alice.get(f"/groups/{keeper}/files").json()) == 1
+
+    alice.delete(f"/groups/{keeper}")
+    _expire(keeper)
+    assert _purge() == 1
+    assert deleted == [("b2-file-id", f"files/{HASH_A[:2]}/{HASH_A}.pdf")]
+
+    from app.db import SessionLocal
+    from app.models import File
+
+    db = SessionLocal()
+    try:
+        assert db.query(File).count() == 0
+    finally:
+        db.close()
+
+
+def test_a_refused_blob_delete_keeps_the_group_for_the_next_sweep(alice, monkeypatch):
+    from app import storage as storage_module
+    from app.storage import B2Error
+
+    group_id = shared_group(alice)
+    _stored_file(alice, group_id, monkeypatch)
+    alice.delete(f"/groups/{group_id}")
+    _expire(group_id)
+
+    def refuse(file_id, file_name):
+        raise B2Error("nope")
+
+    monkeypatch.setattr(storage_module.storage, "delete", refuse)
+    assert _purge() == 0
+    assert [g["id"] for g in alice.get("/groups/deleted").json()] == [group_id]
+
+    monkeypatch.setattr(storage_module.storage, "delete", lambda *_: None)
+    assert _purge() == 1
+    assert alice.get("/groups/deleted").json() == []
+
+
+def test_owner_can_transfer_ownership(alice, bob, carol):
+    group_id = shared_group(alice, bob)
+
+    assert bob.post(f"/groups/{group_id}/owner", json={"user_id": bob.id}).status_code == 403
+    assert (
+        alice.post(f"/groups/{group_id}/owner", json={"user_id": carol.id}).status_code
+        == 404
+    )
+
+    moved = alice.post(f"/groups/{group_id}/owner", json={"user_id": bob.id})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["owner_id"] == bob.id
+    assert moved.json()["my_role"] == "member"
+    assert bob.get(f"/groups/{group_id}").json()["my_role"] == "owner"
+    # The old owner is now an ordinary member.
+    assert alice.delete(f"/groups/{group_id}").status_code == 403
+
+
+def test_the_personal_group_cannot_be_left(alice):
+    personal = alice.get("/groups").json()[0]
+    assert alice.delete(f"/groups/{personal['id']}/members/{alice.id}").status_code == 400
 
 
 # ── Share codes and joining ───────────────────────────────────────────────────

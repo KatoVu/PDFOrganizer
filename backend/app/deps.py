@@ -42,7 +42,10 @@ CurrentUser = Annotated[User, Depends(current_user)]
 def membership_or_403(db: Session, group_id: int, user: User) -> GroupMember:
     """Every content operation funnels through here."""
     member = db.get(GroupMember, {"group_id": group_id, "user_id": user.id})
-    if member is None:
+    # A deleted group answers like a missing one: pending deletion means gone
+    # for everyone until its owner restores it (see groups.restore_group).
+    group = db.get(Group, group_id) if member is not None else None
+    if group is None or group.deleted_at is not None:
         # Deliberately identical to the missing-group case: a non-member should
         # not be able to probe which group ids exist.
         raise not_found("That group")

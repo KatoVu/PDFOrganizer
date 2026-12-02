@@ -311,6 +311,13 @@ void MainWindow::initMenuBar() {
   connect(m_joinFolderAction, &QAction::triggered, this,
           &MainWindow::onJoinSharedFolder);
 
+  m_deletedGroupsAction =
+      fileMenu->addAction(QStringLiteral("&Deleted Groups…"));
+  m_deletedGroupsAction->setStatusTip(
+      QStringLiteral("Restore a group you deleted in the last 7 days"));
+  connect(m_deletedGroupsAction, &QAction::triggered, this,
+          &MainWindow::showDeletedGroups);
+
   fileMenu->addSeparator();
 
   m_signInAction = fileMenu->addAction(QStringLiteral("&Sign In…"));
@@ -439,8 +446,27 @@ void MainWindow::initStatusBar() {
     m_transferLabel->setText(QStringLiteral("Stopping after this file…"));
   });
 
+  // Offered for a few seconds after a folder is removed. Removal keeps every
+  // record, so undoing it is just adding the folder back.
+  m_undoRemoveBtn = new QPushButton(QStringLiteral("Undo"), this);
+  m_undoRemoveBtn->setFlat(true);
+  m_undoRemoveBtn->setCursor(Qt::PointingHandCursor);
+  m_undoRemoveBtn->hide();
+  connect(m_undoRemoveBtn, &QPushButton::clicked, this, [this]() {
+    m_undoRemoveBtn->hide();
+    if (m_undoRemovePath.isEmpty())
+      return;
+    m_db->saveFolder(m_undoRemovePath);
+    m_folderModel->addFolder(m_undoRemovePath); // triggers watcher via signal
+    showActivity(QStringLiteral("Restored '%1'")
+                     .arg(QDir(m_undoRemovePath).dirName()),
+                 4000);
+    m_undoRemovePath.clear();
+  });
+
   statusBar()->addWidget(m_statusLabel);
   statusBar()->addWidget(m_activityLabel, 1);
+  statusBar()->addWidget(m_undoRemoveBtn);
   statusBar()->addPermanentWidget(m_transferLabel);
   statusBar()->addPermanentWidget(m_transferBar);
   statusBar()->addPermanentWidget(m_transferStop);
@@ -743,16 +769,14 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   // One watched root now spans many groups — its own directory plus every
   // subdirectory that held a PDF — so all of them are in scope here.
   QStringList affected;
-  QList<int> owned;
-  QList<int> joined;
+  QList<int> groups;
   for (const QString &folder : m_db->mappedFolders()) {
     if (!isWithin(folder, path))
       continue;
     affected << folder;
     const ApiGroup group = groupById(m_db->folderGroupId(folder));
-    if (!group.isValid() || group.isPersonal)
-      continue;
-    (group.isOwner() ? owned : joined) << group.id;
+    if (group.isValid() && !group.isPersonal && !groups.contains(group.id))
+      groups << group.id;
   }
 
   QDialog dlg(this);
@@ -761,40 +785,30 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   auto *layout = new QVBoxLayout(&dlg);
 
   auto *question = new QLabel(
-      QStringLiteral("Stop watching '%1'?\n\nPDF records for this folder and "
-                     "its subfolders are removed from this machine. The files "
-                     "on disk are untouched.")
+      QStringLiteral("Stop watching '%1'?\n\nThe files on disk are untouched, "
+                     "and tags and group links are kept: add the folder again "
+                     "to pick up where you left off.")
           .arg(path),
       &dlg);
   question->setWordWrap(true);
   layout->addWidget(question);
 
-  // Removing the folder locally says nothing about the shared groups, so the
-  // destructive half is opt-in and off by default.
-  QCheckBox *alsoDrop = nullptr;
-  if (!owned.isEmpty() || !joined.isEmpty()) {
-    alsoDrop = new QCheckBox(&dlg);
-    alsoDrop->setChecked(false);
-    if (joined.isEmpty()) {
-      alsoDrop->setText(QStringLiteral("Also delete the %1 shared group(s) "
-                                       "this folder created — removes their "
-                                       "tags and notes for every member")
-                            .arg(owned.size()));
-    } else if (owned.isEmpty()) {
-      alsoDrop->setText(QStringLiteral("Also leave the %1 shared group(s) from "
-                                       "this folder — you lose access to their "
-                                       "tags and notes")
-                            .arg(joined.size()));
-    } else {
-      alsoDrop->setText(
-          QStringLiteral("Also delete the %1 group(s) you created here and "
-                         "leave the %2 you joined")
-              .arg(owned.size())
-              .arg(joined.size()));
-    }
-    alsoDrop->setToolTip(QStringLiteral("Leave unticked to keep sharing; the "
-                                        "groups stay exactly as they are."));
-    layout->addWidget(alsoDrop);
+  // Removing the folder locally says nothing about the shared groups, so
+  // leaving them is opt-in and off by default. Leaving never takes a group from
+  // anyone else: an owner hands it to the longest-standing member, and a group
+  // only goes when its last member leaves — and even then can be restored.
+  QCheckBox *alsoLeave = nullptr;
+  if (!groups.isEmpty()) {
+    alsoLeave = new QCheckBox(
+        QStringLiteral("Also leave the %1 shared group(s) from this folder")
+            .arg(groups.size()),
+        &dlg);
+    alsoLeave->setChecked(false);
+    alsoLeave->setToolTip(QStringLiteral(
+        "Other members keep the group, its tags and notes. If you own it, "
+        "ownership passes to the longest-standing member. A group you are the "
+        "last member of can be restored for 7 days."));
+    layout->addWidget(alsoLeave);
   }
 
   auto *buttons =
@@ -808,20 +822,19 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   if (dlg.exec() != QDialog::Accepted)
     return;
 
-  const bool dropGroups = alsoDrop && alsoDrop->isChecked();
+  const bool leaveGroups = alsoLeave && alsoLeave->isChecked();
 
-  // Remove all PDFs from this folder and its subfolders
+  // Hide this folder's PDFs. Their rows, tags and identities stay, so the same
+  // files come back as they were if the folder is added again.
   const QList<PdfFile> allFiles = m_pdfModel->allFiles();
   for (const PdfFile &f : allFiles) {
     if (isWithin(f.folderPath, path)) {
       m_pdfModel->removeFile(f.filePath);
-      m_db->deleteFile(f.filePath);
+      m_db->deleteFile(f.filePath, /*keepIdentity=*/true);
     }
   }
 
-  m_db->deleteFolder(path);
-  for (const QString &folder : affected)
-    m_db->forgetFolderGroup(folder);
+  m_db->markFolderRemoved(path);
   m_folderModel->removeFolder(path); // triggers watcher via signal
 
   if (isWithin(m_selectedFilePath, path)) {
@@ -832,13 +845,33 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   if (isWithin(m_selectedFolderPath, path))
     m_selectedFolderPath.clear();
 
-  if (dropGroups) {
+  if (leaveGroups) {
+    // A group left is no longer this folder's: forget the link so coming back
+    // does not try to reattach to a group we are not in. Except where we were
+    // the last member: that group is only pending deletion, and keeping the
+    // link lets a restore re-attach the folder.
+    for (const QString &folder : affected) {
+      const ApiGroup group = groupById(m_db->folderGroupId(folder));
+      if (!(group.isOwner() && group.memberCount <= 1))
+        m_db->forgetFolderGroup(folder);
+    }
     const int myId = m_api->currentUser().id;
-    for (const int groupId : owned)
-      m_api->deleteGroup(groupId, [this]() { reloadGroups(); });
-    for (const int groupId : joined)
-      m_api->removeMember(groupId, myId, [this]() { reloadGroups(); });
+    for (const int groupId : groups)
+      m_api->removeMember(groupId, myId, [this]() { reloadGroups(); },
+                          [this](const ApiError &error) { showError(error); });
   }
+
+  m_undoRemovePath = path;
+  m_undoRemoveBtn->show();
+  const QString message =
+      QStringLiteral("Stopped watching '%1'").arg(QDir(path).dirName());
+  showActivity(message, 10000);
+  QTimer::singleShot(10000, m_undoRemoveBtn, [this, path]() {
+    if (m_undoRemovePath == path) {
+      m_undoRemoveBtn->hide();
+      m_undoRemovePath.clear();
+    }
+  });
 
   refreshDetailPane();
   // These folders no longer have anything to be behind on.
@@ -1216,7 +1249,7 @@ void MainWindow::onRemoveFileRequested(const QString &filePath) {
       group.isOwner()
           ? QStringLiteral("Destroys the uploaded file for everyone. This "
                            "cannot be undone.")
-          : QStringLiteral("Only '%1's creator can delete the stored copy.")
+          : QStringLiteral("Only '%1's owner can delete the stored copy.")
                 .arg(group.name));
   layout->addWidget(purge);
 
@@ -1558,6 +1591,28 @@ void MainWindow::onRemoteEvent(const ApiRemoteEvent &event) {
       refreshDetailPane();
   }
 
+  if (event.touchesGroup()) {
+    const ApiGroup before = groupById(event.groupId);
+    if (!byMe && before.isValid() &&
+        event.type == QLatin1String(ApiRemoteEvent::GroupDeleted)) {
+      showActivity(QStringLiteral("'%1' was deleted by its owner")
+                       .arg(before.name),
+                   10000);
+    }
+    if (!byMe && before.isValid() &&
+        event.type == QLatin1String(ApiRemoteEvent::MemberRemoved) &&
+        event.userId == m_api->currentUser().id) {
+      showActivity(QStringLiteral("You were removed from '%1' by its owner")
+                       .arg(before.name),
+                   10000);
+    }
+    reloadGroups([this]() {
+      reloadTagVocabulary();
+      refreshDetailPane();
+      refreshAllSyncCounts(true);
+    });
+  }
+
   if (event.touchesNotes() && isActiveGroup) {
     // Only worth re-fetching if the note is about the file being looked at.
     // refreshNotes() works that out from the selection, so the check here is
@@ -1604,6 +1659,8 @@ void MainWindow::setCollaborationEnabled(bool enabled) {
     m_signInAction->setEnabled(!enabled);
   if (m_signOutAction)
     m_signOutAction->setEnabled(enabled);
+  if (m_deletedGroupsAction)
+    m_deletedGroupsAction->setEnabled(enabled);
   // Redeeming a share code needs an account for the membership to attach to.
   if (m_joinFolderAction) {
     m_joinFolderAction->setEnabled(enabled);
@@ -1627,19 +1684,27 @@ void MainWindow::reloadGroups(std::function<void()> onDone) {
   }
 
   m_api->listGroups([this, onDone](const QList<ApiGroup> &groups) {
-    m_groups = groups;
+    m_api->listDeletedGroups([this, onDone, groups](
+                                 const QList<ApiGroup> &deleted) {
+      m_groups = groups;
+      m_deletedGroups.clear();
+      for (const ApiGroup &group : deleted)
+        m_deletedGroups.insert(group.id, group);
 
-    // A folder whose group has gone — deleted by its owner, or we were removed
-    // from it — must not keep pointing at a dead id. Dropping the mapping lets
-    // the next reconcile re-create or re-adopt one.
-    for (const QString &folder : m_db->mappedFolders()) {
-      const int mapped = m_db->folderGroupId(folder);
-      if (mapped >= 0 && !groupById(mapped).isValid())
-        m_db->forgetFolderGroup(folder);
-    }
+      // A folder whose group has gone — deleted by its owner, or we were
+      // removed from it — must not keep pointing at a dead id. Dropping the
+      // mapping lets the next reconcile re-create or re-adopt one. A group
+      // pending deletion is not gone yet: its owner may still restore it.
+      for (const QString &folder : m_db->mappedFolders()) {
+        const int mapped = m_db->folderGroupId(folder);
+        if (mapped >= 0 && !groupById(mapped).isValid() &&
+            !m_deletedGroups.contains(mapped))
+          m_db->forgetFolderGroup(folder);
+      }
 
-    if (onDone)
-      onDone();
+      if (onDone)
+        onDone();
+    });
   });
 }
 
@@ -1735,6 +1800,11 @@ void MainWindow::reconcileFoldersUnder(const QString &rootPath) {
 
 void MainWindow::syncFolderGroup(const QString &folderPath) {
   if (!m_api->isAuthenticated() || folderPath.isEmpty())
+    return;
+
+  // Deleted but restorable: neither sync into it nor replace it with a new
+  // group, which a restore would then leave as a duplicate.
+  if (m_deletedGroups.contains(m_db->folderGroupId(folderPath)))
     return;
 
   const int mapped = groupIdForFolder(folderPath);
@@ -2218,6 +2288,23 @@ void MainWindow::updateSyncIndicators() {
       continue;
     badges.insert(folder, badge);
     tooltips.insert(folder, counts.describe());
+  }
+  // A folder whose group is pending deletion is paused, and says why.
+  for (const QString &folder : m_db->mappedFolders()) {
+    const auto pending = m_deletedGroups.constFind(m_db->folderGroupId(folder));
+    if (pending == m_deletedGroups.constEnd())
+      continue;
+    badges.insert(folder, QStringLiteral("⏸"));
+    tooltips.insert(
+        folder,
+        QStringLiteral("'%1' was deleted%2 and can be restored until %3. "
+                       "Sharing is paused until then.\nFile ▸ Deleted Groups "
+                       "to restore it or start a new group from this folder.")
+            .arg(pending->name,
+                 pending->isOwner() ? QString{}
+                                    : QStringLiteral(" by its owner"),
+                 QLocale().toString(pending->purgeAt.toLocalTime(),
+                                    QLocale::ShortFormat)));
   }
   m_folderTreeModel->setSyncBadges(badges, tooltips);
 
@@ -2832,28 +2919,189 @@ void MainWindow::removeMember(const ApiMember &member) {
 
 void MainWindow::onLeaveGroup() {
   const ApiGroup group = activeGroup();
-  if (!group.isValid() || group.isOwner() || group.isPersonal)
+  if (!group.isValid() || group.isPersonal)
     return;
 
+  QString consequence = QStringLiteral(
+      "You lose access to its shared tags and notes. Your local copies of the "
+      "PDFs are untouched.");
+  if (group.isOwner()) {
+    consequence +=
+        group.memberCount > 1
+            ? QStringLiteral("\n\nYou own this group, so it passes to the "
+                             "member who has been in it longest. To choose "
+                             "someone else, use Make Owner first.")
+            : QStringLiteral("\n\nYou are its only member, so the group is "
+                             "deleted. You can restore it for 7 days from "
+                             "File ▸ Deleted Groups.");
+  }
   const auto reply = QMessageBox::question(
       this, QStringLiteral("Leave Group"),
-      QStringLiteral("Leave '%1'?\n\nYou lose access to its shared tags and "
-                     "notes. Your local copies of the PDFs are untouched.")
-          .arg(group.name),
+      QStringLiteral("Leave '%1'?\n\n%2").arg(group.name, consequence),
       QMessageBox::Yes | QMessageBox::Cancel);
   if (reply != QMessageBox::Yes)
     return;
 
   const int groupId = group.id;
-  m_api->removeMember(groupId, m_api->currentUser().id, [this, groupId]() {
+  // The last one out leaves the group pending deletion rather than gone; the
+  // folder keeps its link so a restore re-attaches it.
+  const bool lastOut = group.isOwner() && group.memberCount <= 1;
+  m_api->removeMember(groupId, m_api->currentUser().id, [this, groupId, lastOut]() {
     const QString folder = m_db->folderForGroup(groupId);
-    if (!folder.isEmpty())
+    if (!folder.isEmpty() && !lastOut)
       m_db->forgetFolderGroup(folder);
     reloadGroups([this]() {
       reloadTagVocabulary();
       refreshDetailPane();
     });
   });
+}
+
+void MainWindow::makeOwner(const ApiMember &member) {
+  const ApiGroup group = activeGroup();
+  if (!group.isValid() || !group.isOwner())
+    return;
+
+  const auto reply = QMessageBox::question(
+      this, QStringLiteral("Make Owner"),
+      QStringLiteral("Make %1 the owner of '%2'?\n\nThey can then rename it, "
+                     "manage members and delete it. You stay on as a member.")
+          .arg(member.displayName, group.name),
+      QMessageBox::Yes | QMessageBox::Cancel);
+  if (reply != QMessageBox::Yes)
+    return;
+
+  m_api->transferOwnership(
+      group.id, member.userId,
+      [this](const ApiGroup &) {
+        reloadGroups([this]() {
+          refreshMembers();
+          refreshDetailPane();
+        });
+      },
+      [this](const ApiError &error) { showError(error); });
+}
+
+void MainWindow::onDeleteGroupForEveryone() {
+  const ApiGroup group = activeGroup();
+  if (!group.isValid() || !group.isOwner() || group.isPersonal)
+    return;
+
+  const int others = group.memberCount - 1;
+  const auto reply = QMessageBox::warning(
+      this, QStringLiteral("Delete for Everyone"),
+      QStringLiteral("Delete '%1' for everyone?\n\n%2 other member(s) lose "
+                     "access to its shared tags and notes right away. Nobody's "
+                     "local PDFs are touched.\n\nYou can restore it for 7 days "
+                     "from File ▸ Deleted Groups.")
+          .arg(group.name)
+          .arg(others),
+      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+  if (reply != QMessageBox::Yes)
+    return;
+
+  m_api->deleteGroup(
+      group.id,
+      [this]() {
+        reloadGroups([this]() {
+          reloadTagVocabulary();
+          refreshDetailPane();
+          refreshAllSyncCounts(true);
+        });
+      },
+      [this](const ApiError &error) { showError(error); });
+}
+
+void MainWindow::startNewGroupFor(const QString &folderPath) {
+  // Forgetting the link (and the remembered name with it) is all it takes:
+  // the folder is then one with no group, and syncFolderGroup gives it one.
+  m_db->forgetFolderGroup(folderPath);
+  syncFolderGroup(folderPath);
+  refreshAllSyncCounts(true);
+}
+
+void MainWindow::showDeletedGroups() {
+  m_api->listDeletedGroups(
+      [this](const QList<ApiGroup> &groups) {
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("Deleted Groups"));
+        dlg.setMinimumWidth(420);
+        auto *layout = new QVBoxLayout(&dlg);
+
+        if (groups.isEmpty()) {
+          layout->addWidget(new QLabel(
+              QStringLiteral("No deleted groups. A deleted group stays here "
+                             "for 7 days, and its owner can restore it."),
+              &dlg));
+        }
+        for (const ApiGroup &group : groups) {
+          auto *row = new QHBoxLayout;
+          auto *label = new QLabel(
+              QStringLiteral("<b>%1</b><br><small>%2 · deleted for good on "
+                             "%3</small>")
+                  .arg(group.name.toHtmlEscaped(),
+                       group.isOwner() ? QStringLiteral("Deleted by you")
+                                       : QStringLiteral("Deleted by its owner"),
+                       QLocale().toString(group.purgeAt.toLocalTime(),
+                                          QLocale::ShortFormat)),
+              &dlg);
+          row->addWidget(label, 1);
+          layout->addLayout(row);
+
+          // Moving on without waiting: only offered where this machine has a
+          // folder for the group, since that folder is what gets shared.
+          const QString folder = m_db->folderForGroup(group.id);
+          if (!folder.isEmpty()) {
+            auto *fresh =
+                new QPushButton(QStringLiteral("New Group from Folder"), &dlg);
+            fresh->setToolTip(QStringLiteral(
+                "Share '%1' as a new group you own, with its files and your "
+                "local tags. The deleted group's notes stay behind.")
+                                  .arg(QDir::toNativeSeparators(folder)));
+            row->addWidget(fresh);
+            connect(fresh, &QPushButton::clicked, &dlg, [this, fresh, folder]() {
+              fresh->setEnabled(false);
+              fresh->setText(QStringLiteral("Started"));
+              startNewGroupFor(folder);
+            });
+          }
+
+          if (!group.isOwner())
+            continue;
+          auto *restore = new QPushButton(QStringLiteral("Restore"), &dlg);
+          row->addWidget(restore);
+          const int groupId = group.id;
+          connect(restore, &QPushButton::clicked, &dlg,
+                  [this, restore, groupId]() {
+                    restore->setEnabled(false);
+                    m_api->restoreGroup(
+                        groupId,
+                        [this, restore](const ApiGroup &restored) {
+                          restore->setText(QStringLiteral("Restored"));
+                          showActivity(QStringLiteral("Restored '%1'")
+                                           .arg(restored.name),
+                                       6000);
+                          reloadGroups([this]() {
+                            reconcileFolderGroups();
+                            reloadTagVocabulary();
+                            refreshDetailPane();
+                            refreshAllSyncCounts(true);
+                          });
+                        },
+                        [this, restore](const ApiError &error) {
+                          restore->setEnabled(true);
+                          showError(error);
+                        });
+                  });
+        }
+
+        auto *buttons =
+            new QDialogButtonBox(QDialogButtonBox::Close, Qt::Horizontal, &dlg);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        layout->addWidget(buttons);
+        dlg.exec();
+      },
+      [this](const ApiError &error) { showError(error); });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3931,6 +4179,14 @@ QWidget *MainWindow::buildDetailPane() {
           &MainWindow::onRenameGroup);
   connect(m_leaveGroupBtn, &QPushButton::clicked, this,
           &MainWindow::onLeaveGroup);
+  // Deleting for everyone is the owner's rare, heavy option, so it sits one
+  // level down behind Leave rather than beside it.
+  m_deleteGroupAction =
+      new QAction(QStringLiteral("Delete for Everyone…"), this);
+  connect(m_deleteGroupAction, &QAction::triggered, this,
+          &MainWindow::onDeleteGroupForEveryone);
+  m_leaveGroupBtn->addAction(m_deleteGroupAction);
+  m_leaveGroupBtn->setContextMenuPolicy(Qt::ActionsContextMenu);
   connect(m_syncBtn, &QPushButton::clicked, this, &MainWindow::onSyncGroup);
   connect(m_shareBtn, &QPushButton::clicked, this,
           &MainWindow::onCopyShareCode);
@@ -4010,18 +4266,20 @@ void MainWindow::refreshDetailPane() {
   const bool hasGroup = group.isValid();
   const bool isOwner = hasGroup && group.isOwner();
 
-  // Only the person who added the folder — the group's creator — may rename it
+  // Only the group's owner — whoever added the folder, unless they handed it on — may rename it
   // or change who is in it. Everyone else gets the roster and a way out.
   m_renameGroupBtn->setEnabled(isOwner && !group.isPersonal);
   m_renameGroupBtn->setToolTip(
       hasGroup && !isOwner
-          ? QStringLiteral("Only the group's creator can rename it")
+          ? QStringLiteral("Only the group's owner can rename it")
           : QString{});
-  m_leaveGroupBtn->setEnabled(hasGroup && !isOwner && !group.isPersonal);
+  m_leaveGroupBtn->setEnabled(hasGroup && !group.isPersonal);
   m_leaveGroupBtn->setToolTip(
-      isOwner ? QStringLiteral(
-                    "You created this group — remove its folder to delete it")
+      isOwner ? QStringLiteral("Leave this group; it passes to the member who "
+                               "has been in it longest. Right-click for Delete "
+                               "for Everyone.")
               : QString{});
+  m_deleteGroupAction->setEnabled(isOwner && !group.isPersonal);
   m_syncBtn->setEnabled(hasGroup);
   // Only actually asks the server when the group changed; see
   // refreshSyncCounts.
@@ -4049,7 +4307,7 @@ void MainWindow::refreshDetailPane() {
   m_inviteBtn->setEnabled(isOwner && !group.isPersonal);
   m_inviteEdit->setPlaceholderText(
       isOwner ? QStringLiteral("teammate@example.com")
-              : QStringLiteral("Only the group's creator can invite people"));
+              : QStringLiteral("Only the group's owner can invite people"));
 
   refreshMembers();
 
@@ -4192,7 +4450,7 @@ QWidget *MainWindow::buildMemberRow(const ApiMember &member,
   rl->addWidget(who);
   rl->addStretch();
 
-  auto *role = new QLabel(member.isOwner() ? QStringLiteral("creator")
+  auto *role = new QLabel(member.isOwner() ? QStringLiteral("owner")
                                            : QStringLiteral("member"),
                           row);
   role->setStyleSheet(member.isOwner()
@@ -4200,8 +4458,21 @@ QWidget *MainWindow::buildMemberRow(const ApiMember &member,
                           : QStringLiteral("color: #6a6d75; font-size: 8pt;"));
   rl->addWidget(role);
 
-  // Only the creator removes people, and never themselves — the backend
-  // enforces both rules regardless, so this is presentation.
+  // Only the owner removes people or hands the group on, and never to or from
+  // themselves — the backend enforces both rules regardless.
+  if (group.isOwner() && !member.isOwner() && !group.isPersonal) {
+    auto *ownerBtn = new QPushButton(QStringLiteral("Make owner"), row);
+    ownerBtn->setFlat(true);
+    ownerBtn->setCursor(Qt::PointingHandCursor);
+    ownerBtn->setToolTip(QStringLiteral("Hand this group to %1. You stay on "
+                                        "as a member.")
+                             .arg(member.displayName));
+    ownerBtn->setStyleSheet(
+        QStringLiteral("padding: 0 6px; font-size: 8pt; color: #8a8d95;"));
+    rl->addWidget(ownerBtn);
+    connect(ownerBtn, &QPushButton::clicked, this,
+            [this, member]() { makeOwner(member); });
+  }
   if (group.isOwner() && !member.isOwner()) {
     auto *removeBtn = new QPushButton(QStringLiteral("✕"), row);
     removeBtn->setFlat(true);

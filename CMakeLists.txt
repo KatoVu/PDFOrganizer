@@ -191,5 +191,22 @@ if(BUILD_API_SMOKETEST)
     target_link_libraries(apiclient_smoketest PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
 endif()
 
+# ── Database test ─────────────────────────────────────────────────────────────
+# Local SQLite only, no server needed:
+#   cmake -S . -B build -DBUILD_DB_TEST=ON
+#   ./build/database_test
+option(BUILD_DB_TEST "Build the DatabaseManager test" OFF)
+
+if(BUILD_DB_TEST)
+    add_executable(database_test
+        tests/database_test.cpp
+        src/database/databasemanager.cpp
+        src/database/databasemanager.h
+        src/models/pdffile.cpp
+    )
+    target_include_directories(database_test PRIVATE src)
+    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)
+endif()
+
 # ── Install ───────────────────────────────────────────────────────────────────
 install(TARGETS PDFOrganizer DESTINATION bin)

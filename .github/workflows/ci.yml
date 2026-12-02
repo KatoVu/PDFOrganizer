@@ -112,8 +112,11 @@ jobs:
       # plus the ApiClient smoke test.
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_API_SMOKETEST=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_API_SMOKETEST=OFF -DBUILD_DB_TEST=ON
           cmake --build build --parallel
+
+      - name: Database test
+        run: ./build/database_test
 
       # NOTE: the uv caching layer is way too slow, removed for now
       # - name: Set up uv

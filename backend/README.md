@@ -73,8 +73,13 @@ Every content endpoint reduces to *"is the caller a member of this group"*.
 | Read files, tags, notes | Any member |
 | Add files, add/remove tags, write notes | Any member |
 | Edit or delete a note | **Its author only** — the group owner is not exempt |
-| Rename/delete group, add/remove members | Owner only |
-| Leave a group | Yourself |
+| Rename/delete/restore group, add/remove members, transfer ownership | Owner only |
+| Leave a group | Yourself. An owner leaving hands the group to the longest-standing member; the last one out deletes it |
+
+Deleting a group sets `groups.deleted_at`. The group then answers `404` to every
+member, and its owner can list it (`GET /groups/deleted`) and restore it
+(`POST /groups/{id}/restore`) for 7 days. An hourly task in the API process
+purges groups past that window.
 
 A non-member gets `404`, not `403`, so group ids cannot be probed.
 

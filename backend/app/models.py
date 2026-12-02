@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import (
     BigInteger,
@@ -113,6 +113,9 @@ class User(Base):
     )
 
 
+GROUP_PURGE_AFTER = timedelta(days=7)
+
+
 class Group(Base):
     __tablename__ = "groups"
 
@@ -132,6 +135,11 @@ class Group(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Set when the group is deleted. It stays hidden but restorable by its owner
+    # for GROUP_PURGE_AFTER, then purge_deleted_groups removes it for good.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     members: Mapped[list["GroupMember"]] = relationship(

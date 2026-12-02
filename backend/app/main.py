@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -11,7 +13,7 @@ from sqlalchemy import select
 
 from . import __version__
 from .config import Settings, get_settings
-from .db import get_db
+from .db import SessionLocal, get_db
 from .errors import (
     ApiError,
     api_error_handler,
@@ -24,8 +26,40 @@ from .routers import auth, files, groups, notes, tags, ws
 logging.basicConfig(level=logging.INFO)
 
 settings = get_settings()
+log = logging.getLogger(__name__)
+
+PURGE_INTERVAL_SECONDS = 3600
+
+
+def _purge_once() -> None:
+    db = SessionLocal()
+    try:
+        purged = groups.purge_deleted_groups(db)
+        if purged:
+            log.info("Purged %d group(s) past their restore window.", purged)
+    finally:
+        db.close()
+
+
+async def _purge_loop() -> None:
+    # Every worker runs this; the DELETE is idempotent, so overlap is harmless.
+    while True:
+        try:
+            await asyncio.to_thread(_purge_once)
+        except Exception:  # noqa: BLE001 - a failed sweep retries next hour
+            log.exception("Purging deleted groups failed")
+        await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_purge_loop())
+    yield
+    task.cancel()
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title="PDF Organizer API",
     version=__version__,
     description=(
@@ -47,8 +81,6 @@ app.add_exception_handler(ApiError, api_error_handler)
 app.add_exception_handler(HTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
-
-log = logging.getLogger(__name__)
 
 if settings.jwt_secret == Settings.model_fields["jwt_secret"].default:
     log.warning(

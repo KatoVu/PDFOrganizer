@@ -76,7 +76,15 @@ public:
                        ErrorHandler onError = {});
     void renameGroup  (int groupId, const QString& name, Handler<ApiGroup> onOk,
                        ErrorHandler onError = {});
+    /// Owner-only. Hides the group from every member; it can be restored with
+    /// restoreGroup until its purgeAt, after which the server drops it.
     void deleteGroup  (int groupId, VoidHandler onOk, ErrorHandler onError = {});
+    /// Groups this user owns that are pending deletion.
+    void listDeletedGroups(Handler<QList<ApiGroup>> onOk, ErrorHandler onError = {});
+    void restoreGroup (int groupId, Handler<ApiGroup> onOk, ErrorHandler onError = {});
+    /// Owner-only. @p userId becomes the owner; the caller stays as a member.
+    void transferOwnership(int groupId, int userId, Handler<ApiGroup> onOk,
+                           ErrorHandler onError = {});
 
     /// Redeem a share code and become a member of the group behind it. The code
     /// alone is the authorization — no invitation is needed — so a successful
@@ -96,6 +104,9 @@ public:
                        ErrorHandler onError = {});
     void addMember    (int groupId, const QString& email, Handler<ApiMember> onOk,
                        ErrorHandler onError = {});
+    /// Remove a member, or leave (@p userId is the caller). An owner leaving
+    /// hands the group to the longest-standing member; the last one out
+    /// deletes it, restorably.
     void removeMember (int groupId, int userId, VoidHandler onOk,
                        ErrorHandler onError = {});
 

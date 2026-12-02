@@ -83,6 +83,15 @@ class WSManager:
                     self.disconnect(user_id, ws)
 
 
+    async def send_to_user(self, user_id: int, event: dict[str, object]) -> None:
+        payload = json.dumps(event)
+        for ws in list(self.connections.get(user_id, ())):
+            try:
+                await ws.send_text(payload)
+            except Exception:  # noqa: BLE001 - one dead socket is not fatal
+                self.disconnect(user_id, ws)
+
+
 manager = WSManager()
 
 
@@ -100,6 +109,21 @@ def notify(
     background_tasks.add_task(
         manager.broadcast_to_group,
         group_id,
+        {"type": event_type, "group_id": group_id, **fields},
+    )
+
+
+def notify_user(
+    background_tasks: BackgroundTasks,
+    recipient_id: int,
+    group_id: int,
+    event_type: str,
+    **fields: object,
+) -> None:
+    """Like notify, for one user — someone no longer on the group's roster."""
+    background_tasks.add_task(
+        manager.send_to_user,
+        recipient_id,
         {"type": event_type, "group_id": group_id, **fields},
     )
 
