@@ -141,6 +141,9 @@ private slots:
     void onLeaveGroup();
     void onDeleteGroupForEveryone();
     void showDeletedGroups();
+    /// Give up waiting on @p folderPath's deleted group and share the folder as
+    /// a new group the caller owns. Only local files and tags go along.
+    void startNewGroupFor(const QString& folderPath);
     void onSyncGroup();
 
     // ── Sharing a group by code ───────────────────────────────────────────────
@@ -612,9 +615,10 @@ private:
 
     // ── Backend state ─────────────────────────────────────────────────────────
     QList<ApiGroup>  m_groups;
-    /// Groups this user owns that are pending deletion. Their folders keep
-    /// their links, so a restore picks up exactly where things were.
-    QSet<int>        m_deletedGroupIds;
+    /// Groups this user belongs to that are pending deletion, by id. Their
+    /// folders keep their links and wait, so a restore picks up exactly where
+    /// things were; startNewGroupFor() is the way to move on before then.
+    QHash<int, ApiGroup> m_deletedGroups;
     QList<ApiNote>   m_notes;          ///< Notes for the selected file
     QList<ApiMember> m_members;        ///< Roster of the active group
     /// Directories whose files are being registered right now, so overlapping

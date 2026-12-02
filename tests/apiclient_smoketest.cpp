@@ -742,7 +742,11 @@ int main(int argc, char** argv)
                       "the deleted group is pending");
                 check(!groups.isEmpty() && groups.first().purgeAt.isValid(),
                       "it carries a purge date");
-                done();
+                carol.listDeletedGroups([&, done](const QList<ApiGroup>& seen) {
+                    check(seen.size() == 1 && !seen.first().isOwner(),
+                          "a member sees it pending, as a member");
+                    done();
+                });
             });
         });
     });

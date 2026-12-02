@@ -1680,18 +1680,18 @@ void MainWindow::reloadGroups(std::function<void()> onDone) {
     m_api->listDeletedGroups([this, onDone, groups](
                                  const QList<ApiGroup> &deleted) {
       m_groups = groups;
-      m_deletedGroupIds.clear();
+      m_deletedGroups.clear();
       for (const ApiGroup &group : deleted)
-        m_deletedGroupIds.insert(group.id);
+        m_deletedGroups.insert(group.id, group);
 
       // A folder whose group has gone — deleted by its owner, or we were
       // removed from it — must not keep pointing at a dead id. Dropping the
-      // mapping lets the next reconcile re-create or re-adopt one. A group of
-      // ours pending deletion is not gone yet: it may still be restored.
+      // mapping lets the next reconcile re-create or re-adopt one. A group
+      // pending deletion is not gone yet: its owner may still restore it.
       for (const QString &folder : m_db->mappedFolders()) {
         const int mapped = m_db->folderGroupId(folder);
         if (mapped >= 0 && !groupById(mapped).isValid() &&
-            !m_deletedGroupIds.contains(mapped))
+            !m_deletedGroups.contains(mapped))
           m_db->forgetFolderGroup(folder);
       }
 
@@ -1797,7 +1797,7 @@ void MainWindow::syncFolderGroup(const QString &folderPath) {
 
   // Deleted but restorable: neither sync into it nor replace it with a new
   // group, which a restore would then leave as a duplicate.
-  if (m_deletedGroupIds.contains(m_db->folderGroupId(folderPath)))
+  if (m_deletedGroups.contains(m_db->folderGroupId(folderPath)))
     return;
 
   const int mapped = groupIdForFolder(folderPath);
@@ -2281,6 +2281,23 @@ void MainWindow::updateSyncIndicators() {
       continue;
     badges.insert(folder, badge);
     tooltips.insert(folder, counts.describe());
+  }
+  // A folder whose group is pending deletion is paused, and says why.
+  for (const QString &folder : m_db->mappedFolders()) {
+    const auto pending = m_deletedGroups.constFind(m_db->folderGroupId(folder));
+    if (pending == m_deletedGroups.constEnd())
+      continue;
+    badges.insert(folder, QStringLiteral("⏸"));
+    tooltips.insert(
+        folder,
+        QStringLiteral("'%1' was deleted%2 and can be restored until %3. "
+                       "Sharing is paused until then.\nFile ▸ Deleted Groups "
+                       "to restore it or start a new group from this folder.")
+            .arg(pending->name,
+                 pending->isOwner() ? QString{}
+                                    : QStringLiteral(" by its owner"),
+                 QLocale().toString(pending->purgeAt.toLocalTime(),
+                                    QLocale::ShortFormat)));
   }
   m_folderTreeModel->setSyncBadges(badges, tooltips);
 
@@ -2988,6 +3005,14 @@ void MainWindow::onDeleteGroupForEveryone() {
       [this](const ApiError &error) { showError(error); });
 }
 
+void MainWindow::startNewGroupFor(const QString &folderPath) {
+  // Forgetting the link (and the remembered name with it) is all it takes:
+  // the folder is then one with no group, and syncFolderGroup gives it one.
+  m_db->forgetFolderGroup(folderPath);
+  syncFolderGroup(folderPath);
+  refreshAllSyncCounts(true);
+}
+
 void MainWindow::showDeletedGroups() {
   m_api->listDeletedGroups(
       [this](const QList<ApiGroup> &groups) {
@@ -2998,22 +3023,46 @@ void MainWindow::showDeletedGroups() {
 
         if (groups.isEmpty()) {
           layout->addWidget(new QLabel(
-              QStringLiteral("No deleted groups. Groups you delete can be "
-                             "restored here for 7 days."),
+              QStringLiteral("No deleted groups. A deleted group stays here "
+                             "for 7 days, and its owner can restore it."),
               &dlg));
         }
         for (const ApiGroup &group : groups) {
           auto *row = new QHBoxLayout;
           auto *label = new QLabel(
-              QStringLiteral("<b>%1</b><br><small>Deleted for good on %2</small>")
+              QStringLiteral("<b>%1</b><br><small>%2 · deleted for good on "
+                             "%3</small>")
                   .arg(group.name.toHtmlEscaped(),
+                       group.isOwner() ? QStringLiteral("Deleted by you")
+                                       : QStringLiteral("Deleted by its owner"),
                        QLocale().toString(group.purgeAt.toLocalTime(),
                                           QLocale::ShortFormat)),
               &dlg);
-          auto *restore = new QPushButton(QStringLiteral("Restore"), &dlg);
           row->addWidget(label, 1);
-          row->addWidget(restore);
           layout->addLayout(row);
+
+          // Moving on without waiting: only offered where this machine has a
+          // folder for the group, since that folder is what gets shared.
+          const QString folder = m_db->folderForGroup(group.id);
+          if (!folder.isEmpty()) {
+            auto *fresh =
+                new QPushButton(QStringLiteral("New Group from Folder"), &dlg);
+            fresh->setToolTip(QStringLiteral(
+                "Share '%1' as a new group you own, with its files and your "
+                "local tags. The deleted group's notes stay behind.")
+                                  .arg(QDir::toNativeSeparators(folder)));
+            row->addWidget(fresh);
+            connect(fresh, &QPushButton::clicked, &dlg, [this, fresh, folder]() {
+              fresh->setEnabled(false);
+              fresh->setText(QStringLiteral("Started"));
+              startNewGroupFor(folder);
+            });
+          }
+
+          if (!group.isOwner())
+            continue;
+          auto *restore = new QPushButton(QStringLiteral("Restore"), &dlg);
+          row->addWidget(restore);
           const int groupId = group.id;
           connect(restore, &QPushButton::clicked, &dlg,
                   [this, restore, groupId]() {

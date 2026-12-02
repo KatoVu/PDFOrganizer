@@ -181,8 +181,12 @@ Some details:
   Undo button, or adding the folder again later, restores it as it was. The
   confirmation dialog offers to also leave the folder's groups (off by
   default). Leaving never takes a group away from the other members.
-- A deleted group is hidden from everyone for 7 days and can be restored from
-  File ▸ Deleted Groups. After that it is purged.
+- A deleted group is hidden from everyone for 7 days and can be restored by
+  its owner from File ▸ Deleted Groups. After that it is purged. Meanwhile,
+  each member's folder shows ⏸ and waits, so a restore reconnects it. A member
+  who doesn't want to wait can pick New Group from Folder there. That shares
+  their files and local tags as a new group they own; the deleted group's
+  notes stay behind.
 - Signing out clears the local id caches. On the next sign-in each directory is
   matched back to the group of the same name you already own, so nothing gets
   duplicated.
