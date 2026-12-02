@@ -34,6 +34,10 @@ public:
      */
     static bool openWithDefault(const QString& filePath);
 
+    /// Show @p path selected in the system file manager, falling back to
+    /// opening its parent folder where selecting isn't supported.
+    static bool reveal(const QString& path);
+
     /// Returns true if Okular is installed and reachable on PATH.
     static bool isOkularAvailable();
 };

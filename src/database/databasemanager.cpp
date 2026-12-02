@@ -378,6 +378,35 @@ bool DatabaseManager::deleteFile(const QString& filePath)
     return ok;
 }
 
+bool DatabaseManager::renameFilePath(const QString& oldPath, const QString& newPath)
+{
+    if (!m_db.transaction()) return false;
+    const QString newName = QFileInfo(newPath).fileName();
+    const QStringList statements{
+        // Stale rows at the new path (an old, deleted file of that name) would
+        // trip the UNIQUE/PRIMARY KEY constraints below.
+        QStringLiteral("DELETE FROM pdf_files     WHERE path = :n"),
+        QStringLiteral("DELETE FROM file_hashes   WHERE path = :n"),
+        QStringLiteral("DELETE FROM file_identity WHERE path = :n"),
+        QStringLiteral("UPDATE pdf_files SET path = :n, file_name = :fn WHERE path = :o"),
+        QStringLiteral("UPDATE file_hashes SET path = :n WHERE path = :o"),
+        QStringLiteral("UPDATE file_identity SET path = :n, registered_hash = NULL WHERE path = :o"),
+    };
+    for (const QString& sql : statements) {
+        QSqlQuery q(m_db);
+        q.prepare(sql);
+        if (sql.contains(QStringLiteral(":o"))) q.bindValue(QStringLiteral(":o"), oldPath);
+        if (sql.contains(QStringLiteral(":fn"))) q.bindValue(QStringLiteral(":fn"), newName);
+        q.bindValue(QStringLiteral(":n"), newPath);
+        if (!q.exec()) {
+            qWarning() << "renameFilePath failed:" << q.lastError().text();
+            m_db.rollback();
+            return false;
+        }
+    }
+    return m_db.commit();
+}
+
 bool DatabaseManager::updateLastOpened(const QString& filePath, const QDateTime& dt)
 {
     QSqlQuery q(m_db);

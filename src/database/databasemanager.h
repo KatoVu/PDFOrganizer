@@ -67,6 +67,9 @@ public:
     QList<PdfFile>  loadAllFiles()                      const;
     bool            saveFile  (PdfFile& file);           ///< sets file.id on insert
     bool            deleteFile(const QString& filePath);
+    /// Move every row keyed by @p oldPath to @p newPath, keeping id, tags and
+    /// uuid. Clears the registered hash so the next scan re-sends the name.
+    bool            renameFilePath(const QString& oldPath, const QString& newPath);
     bool            updateLastOpened(const QString& filePath, const QDateTime& dt);
 
     // ── Tag assignments ───────────────────────────────────────────────────────

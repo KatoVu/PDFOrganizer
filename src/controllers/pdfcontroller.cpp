@@ -5,6 +5,9 @@
 #include "utils/pdfopener.h"
 #include "utils/thumbnailgenerator.h"
 #include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 
 PdfController::PdfController(PdfModel*        pdfModel,
                              DatabaseManager*  db,
@@ -61,6 +64,49 @@ void PdfController::openPdf(const QString& filePath)
     }
 
     emit pdfOpened(filePath, now);
+}
+
+QString PdfController::renameFile(const QString& oldPath, QString newName, QString* error)
+{
+    newName = newName.trimmed();
+    if (newName.isEmpty() || newName.contains(u'/') || newName.contains(u'\\')) {
+        *error = tr("Enter a file name without slashes.");
+        return {};
+    }
+    if (!newName.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
+        newName += QStringLiteral(".pdf");
+
+    const QFileInfo oldInfo(oldPath);
+    const QString newPath = oldInfo.dir().filePath(newName);
+    if (newPath == oldPath) return oldPath;
+
+    const QFileInfo newInfo(newPath);
+    // A case-only rename on a case-insensitive disk "exists" as the same file.
+    if (newInfo.exists() && newInfo.canonicalFilePath() != oldInfo.canonicalFilePath()) {
+        *error = tr("A file named \"%1\" already exists in this folder.").arg(newName);
+        return {};
+    }
+    QFile file(oldPath);
+    if (!file.rename(newPath)) {
+        *error = tr("Could not rename the file: %1").arg(file.errorString());
+        return {};
+    }
+    if (!m_db->renameFilePath(oldPath, newPath)) {
+        QFile::rename(newPath, oldPath);   // keep disk and DB in agreement
+        *error = tr("Could not update the library database.");
+        return {};
+    }
+
+    PdfFile f = m_model->fileByPath(oldPath);
+    m_model->removeFile(oldPath);
+    m_thumbnailRequested.remove(oldPath);
+    if (f.isValid()) {
+        f.filePath = newPath;
+        f.fileName = newName;
+        m_model->addFile(f);
+        requestThumbnail(newPath);
+    }
+    return newPath;
 }
 
 void PdfController::requestThumbnail(const QString& filePath)

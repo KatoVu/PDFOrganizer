@@ -558,6 +558,8 @@ void MainWindow::connectSignals() {
           &MainWindow::onEditTagsRequested);
   connect(m_listView, &ListView::removeFileRequested, this,
           &MainWindow::onRemoveFileRequested);
+  connect(m_listView, &ListView::renameFileRequested, this,
+          &MainWindow::onRenameFileRequested);
   connect(m_listView, &ListView::thumbnailNeeded, m_pdfCtrl,
           &PdfController::requestThumbnail);
 
@@ -570,6 +572,8 @@ void MainWindow::connectSignals() {
           &MainWindow::onEditTagsRequested);
   connect(m_gridView, &GridView::removeFileRequested, this,
           &MainWindow::onRemoveFileRequested);
+  connect(m_gridView, &GridView::renameFileRequested, this,
+          &MainWindow::onRenameFileRequested);
   connect(m_gridView, &GridView::thumbnailNeeded, m_pdfCtrl,
           &PdfController::requestThumbnail);
 
@@ -1086,6 +1090,27 @@ void MainWindow::refreshRemoteFileTags(int groupId, int remoteFileId) {
                         if (filePath == m_selectedFilePath)
                           refreshDetailPane();
                       });
+}
+
+void MainWindow::onRenameFileRequested(const QString &filePath) {
+  const QFileInfo info(filePath);
+  bool ok = false;
+  const QString name = QInputDialog::getText(
+      this, QStringLiteral("Rename PDF"), QStringLiteral("New name:"),
+      QLineEdit::Normal, info.completeBaseName(), &ok);
+  if (!ok)
+    return;
+
+  QString error;
+  const QString newPath = m_pdfCtrl->renameFile(filePath, name, &error);
+  if (newPath.isEmpty()) {
+    QMessageBox::warning(this, QStringLiteral("Rename PDF"), error);
+    return;
+  }
+  if (m_selectedFilePath == filePath)
+    m_selectedFilePath = newPath;
+  // The group learns the new name when the folder watcher's rescan
+  // re-registers the file (its registered hash was just cleared).
 }
 
 void MainWindow::onRemoveFileRequested(const QString &filePath) {
