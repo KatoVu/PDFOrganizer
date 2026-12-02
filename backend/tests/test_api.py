@@ -263,6 +263,94 @@ def test_purge_removes_only_groups_past_the_restore_window(alice):
     assert alice.post(f"/groups/{recent_id}/restore").status_code == 200
 
 
+def _expire(group_id):
+    from datetime import timedelta
+
+    from app.db import SessionLocal
+    from app.models import GROUP_PURGE_AFTER, Group, utcnow
+
+    db = SessionLocal()
+    try:
+        db.get(Group, group_id).deleted_at = utcnow() - GROUP_PURGE_AFTER - timedelta(
+            minutes=1
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _purge():
+    from app.db import SessionLocal
+    from app.routers.groups import purge_deleted_groups
+
+    db = SessionLocal()
+    try:
+        return purge_deleted_groups(db)
+    finally:
+        db.close()
+
+
+def test_purge_deletes_blobs_no_other_group_holds(alice, monkeypatch):
+    from app import storage as storage_module
+
+    doomed = shared_group(alice)
+    keeper = shared_group(alice)
+    _stored_file(alice, doomed, monkeypatch)  # HASH_A, uploaded
+    register_file(alice, keeper, content_hash=HASH_A)  # shared with keeper
+    register_file(alice, doomed, content_hash=HASH_B, name="b.pdf")
+
+    deleted: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        storage_module.storage,
+        "delete",
+        lambda file_id, file_name: deleted.append((file_id, file_name)),
+    )
+
+    alice.delete(f"/groups/{doomed}")
+    _expire(doomed)
+    assert _purge() == 1
+
+    # HASH_A is still held by keeper, so its blob stays; HASH_B was never
+    # uploaded, so there is no blob to delete, only its record.
+    assert deleted == []
+    assert len(alice.get(f"/groups/{keeper}/files").json()) == 1
+
+    alice.delete(f"/groups/{keeper}")
+    _expire(keeper)
+    assert _purge() == 1
+    assert deleted == [("b2-file-id", f"files/{HASH_A[:2]}/{HASH_A}.pdf")]
+
+    from app.db import SessionLocal
+    from app.models import File
+
+    db = SessionLocal()
+    try:
+        assert db.query(File).count() == 0
+    finally:
+        db.close()
+
+
+def test_a_refused_blob_delete_keeps_the_group_for_the_next_sweep(alice, monkeypatch):
+    from app import storage as storage_module
+    from app.storage import B2Error
+
+    group_id = shared_group(alice)
+    _stored_file(alice, group_id, monkeypatch)
+    alice.delete(f"/groups/{group_id}")
+    _expire(group_id)
+
+    def refuse(file_id, file_name):
+        raise B2Error("nope")
+
+    monkeypatch.setattr(storage_module.storage, "delete", refuse)
+    assert _purge() == 0
+    assert [g["id"] for g in alice.get("/groups/deleted").json()] == [group_id]
+
+    monkeypatch.setattr(storage_module.storage, "delete", lambda *_: None)
+    assert _purge() == 1
+    assert alice.get("/groups/deleted").json() == []
+
+
 def test_owner_can_transfer_ownership(alice, bob, carol):
     group_id = shared_group(alice, bob)
 

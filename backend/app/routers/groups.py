@@ -17,10 +17,11 @@ the authorisation, so it is only ever handed out to people who already belong.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -30,6 +31,7 @@ from ..models import (
     GROUP_PURGE_AFTER,
     ROLE_MEMBER,
     ROLE_OWNER,
+    File,
     Group,
     GroupFile,
     GroupMember,
@@ -47,7 +49,10 @@ from ..schemas import (
     MemberOut,
     OwnerTransfer,
 )
-from .ws import notify
+from ..storage import object_name_for, storage
+from .ws import notify, notify_user
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/groups", tags=["groups"])
 
@@ -91,15 +96,63 @@ def _lock_group(db: Session, group_id: int) -> None:
 
 
 def purge_deleted_groups(db: Session, now: datetime | None = None) -> int:
-    """Hard-delete groups whose restore window has passed. Returns how many."""
+    """Hard-delete groups whose restore window has passed. Returns how many.
+
+    A group that cannot be purged right now (Backblaze refusing a delete) is
+    left exactly as it was and retried on the next sweep.
+    """
     cutoff = (now or utcnow()) - GROUP_PURGE_AFTER
-    # Cascades remove memberships, group_files, tags and notes for each group.
-    # The underlying files rows survive because other groups may reference them.
-    result = db.execute(
-        delete(Group).where(Group.deleted_at.is_not(None), Group.deleted_at < cutoff)
-    )
+    expired = db.execute(
+        select(Group.id).where(Group.deleted_at.is_not(None), Group.deleted_at < cutoff)
+    ).scalars().all()
+
+    purged = 0
+    for group_id in expired:
+        try:
+            _purge_group(db, group_id)
+            purged += 1
+        except Exception:  # noqa: BLE001 - one stuck group must not block the rest
+            db.rollback()
+            log.exception("Could not purge group %s; retrying next sweep", group_id)
+    return purged
+
+
+def _purge_group(db: Session, group_id: int) -> None:
+    # Locked so a concurrent registration cannot attach another group to one of
+    # these files between the "anyone else?" check and the blob delete.
+    files = db.execute(
+        select(File)
+        .join(GroupFile, GroupFile.file_id == File.id)
+        .where(GroupFile.group_id == group_id)
+        .with_for_update(of=File)
+    ).scalars().unique().all()
+
+    # Blobs are deduplicated by content: only those no other group holds go.
+    orphans = [
+        file
+        for file in files
+        if not db.execute(
+            select(
+                exists().where(
+                    GroupFile.file_id == file.id, GroupFile.group_id != group_id
+                )
+            )
+        ).scalar()
+    ]
+    # Storage first: if Backblaze refuses, the rollback leaves the group whole
+    # for the next sweep, and blobs already deleted count as gone on retry.
+    for file in orphans:
+        if file.b2_file_id is not None:
+            storage.delete(
+                file.b2_file_id,
+                file.b2_file_name or object_name_for(file.content_hash),
+            )
+
+    # Cascades remove memberships, group_files, tags and notes.
+    db.execute(delete(Group).where(Group.id == group_id))
+    for file in orphans:
+        db.delete(file)
     db.commit()
-    return result.rowcount
 
 
 @router.get("", response_model=list[GroupOut])
@@ -295,7 +348,11 @@ def list_members(group_id: int, user: CurrentUser, db: DbSession) -> list[Member
     "/{group_id}/members", response_model=MemberOut, status_code=status.HTTP_200_OK
 )
 def add_member(
-    group_id: int, payload: MemberAdd, user: CurrentUser, db: DbSession
+    group_id: int,
+    payload: MemberAdd,
+    user: CurrentUser,
+    db: DbSession,
+    background_tasks: BackgroundTasks,
 ) -> MemberOut:
     ownership_or_403(db, group_id, user)
     group = db.get(Group, group_id)
@@ -325,6 +382,13 @@ def add_member(
 
     member = db.get(GroupMember, {"group_id": group_id, "user_id": invitee.id})
     assert member is not None
+    notify(
+        background_tasks,
+        group_id,
+        "group_member_added",
+        user_id=invitee.id,
+        actor_id=user.id,
+    )
     return MemberOut(
         user_id=invitee.id,
         email=invitee.email,
@@ -384,6 +448,24 @@ def remove_member(
     if result.rowcount == 0:
         raise not_found("That member")
     db.commit()
+    # The rest of the group updates its roster; the person removed is no longer
+    # on it, so they are told directly and drop the group straight away.
+    notify(
+        background_tasks,
+        group_id,
+        "group_member_removed",
+        user_id=user_id,
+        actor_id=user.id,
+    )
+    if user_id != user.id:
+        notify_user(
+            background_tasks,
+            user_id,
+            group_id,
+            "group_member_removed",
+            user_id=user_id,
+            actor_id=user.id,
+        )
     if user_id == user.id and caller.role == ROLE_OWNER:
         notify(
             background_tasks,
