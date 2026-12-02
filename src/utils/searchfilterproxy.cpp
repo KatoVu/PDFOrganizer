@@ -1,4 +1,5 @@
 #include "searchfilterproxy.h"
+#include "utils/pathutils.h"
 #include "models/pdfmodel.h"
 
 SearchFilterProxy::SearchFilterProxy(QObject* parent)
@@ -42,7 +43,7 @@ bool SearchFilterProxy::filterAcceptsRow(int sourceRow,
     // ── Folder filter ─────────────────────────────────────────────────────────
     if (!m_folderFilter.isEmpty()) {
         const QString folder = idx.data(PdfModel::FolderPathRole).toString();
-        if (!folder.startsWith(m_folderFilter))
+        if (!isWithin(folder, m_folderFilter))
             return false;
     }
 

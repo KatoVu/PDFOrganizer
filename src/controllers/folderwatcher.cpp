@@ -1,4 +1,5 @@
 #include "folderwatcher.h"
+#include "utils/pathutils.h"
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QFuture>
@@ -31,7 +32,7 @@ void FolderWatcher::removeRootFolder(const QString& folderPath)
     // Remove this path and all sub-paths from the watcher
     const QStringList watched = m_watcher.directories() + m_watcher.files();
     for (const QString& p : watched)
-        if (p.startsWith(folderPath))
+        if (isWithin(p, folderPath))
             m_watcher.removePath(p);
 }
 
@@ -48,7 +49,7 @@ void FolderWatcher::onDirectoryChanged(const QString& path)
     qDebug() << "FolderWatcher: directory changed ->" << path;
     // Find which root folder this change belongs to and rescan it
     for (const QString& root : std::as_const(m_rootFolders)) {
-        if (path.startsWith(root)) {
+        if (isWithin(path, root)) {
             scanFolderAsync(root);
             return;
         }

@@ -5,6 +5,7 @@
 #include "models/foldermodel.h"
 #include "models/pdfmodel.h"
 #include "models/tagmodel.h"
+#include "utils/pathutils.h"
 #include "utils/searchfilterproxy.h"
 
 // ── Infrastructure
@@ -31,6 +32,7 @@
 
 // ── Qt
 // ────────────────────────────────────────────────────────────────────────
+#include <algorithm>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -128,9 +130,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   m_tagCtrl->initialize();
 
   // Restore folders into watcher
+  // A folder saved inside another saved folder showed up twice and removing
+  // either removed both; the outer one already covers it, so drop the inner.
   const QStringList savedFolders = m_db->loadFolders();
-  for (const QString &f : savedFolders)
-    m_folderModel->addFolder(f);
+  for (const QString &f : savedFolders) {
+    const bool nested = std::any_of(
+        savedFolders.begin(), savedFolders.end(),
+        [&f](const QString &other) { return other != f && isWithin(f, other); });
+    if (nested)
+      m_db->deleteFolder(f);
+    else
+      m_folderModel->addFolder(f);
+  }
 
   // Restore window geometry + dark mode
   restoreLayout();
@@ -676,11 +687,27 @@ void MainWindow::onAddFolderRequested() {
   if (dir.isEmpty())
     return;
 
-  if (m_folderModel->hasFolder(dir)) {
-    QMessageBox::information(
-        this, QStringLiteral("Already Added"),
-        QStringLiteral("This folder is already being watched."));
-    return;
+  const QStringList roots = m_folderModel->allFolders();
+  for (const QString &root : roots) {
+    if (isWithin(dir, root)) {
+      QMessageBox::information(
+          this, QStringLiteral("Already Added"),
+          dir == root ? QStringLiteral("This folder is already being watched.")
+                      : QStringLiteral("This folder is already included in "
+                                       "'%1'.")
+                            .arg(QDir(root).dirName()));
+      return;
+    }
+  }
+
+  // Watched folders inside the new one are now covered by it. Only the root
+  // entry goes — their files, tags and groups are keyed by path and stay.
+  // Removed before adding so the watcher re-watches them under the new root.
+  for (const QString &root : roots) {
+    if (isWithin(root, dir)) {
+      m_db->deleteFolder(root);
+      m_folderModel->removeFolder(root);
+    }
   }
 
   m_db->saveFolder(dir);
@@ -701,7 +728,7 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   QList<int> owned;
   QList<int> joined;
   for (const QString &folder : m_db->mappedFolders()) {
-    if (folder != path && !folder.startsWith(path + QDir::separator()))
+    if (!isWithin(folder, path))
       continue;
     affected << folder;
     const ApiGroup group = groupById(m_db->folderGroupId(folder));
@@ -768,7 +795,7 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   // Remove all PDFs from this folder and its subfolders
   const QList<PdfFile> allFiles = m_pdfModel->allFiles();
   for (const PdfFile &f : allFiles) {
-    if (f.folderPath.startsWith(path)) {
+    if (isWithin(f.folderPath, path)) {
       m_pdfModel->removeFile(f.filePath);
       m_db->deleteFile(f.filePath);
     }
@@ -779,12 +806,12 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
     m_db->forgetFolderGroup(folder);
   m_folderModel->removeFolder(path); // triggers watcher via signal
 
-  if (m_selectedFilePath.startsWith(path)) {
+  if (isWithin(m_selectedFilePath, path)) {
     m_selectedFilePath.clear();
     m_notes.clear();
     m_members.clear();
   }
-  if (m_selectedFolderPath.startsWith(path))
+  if (isWithin(m_selectedFolderPath, path))
     m_selectedFolderPath.clear();
 
   if (dropGroups) {
@@ -1589,7 +1616,7 @@ void MainWindow::reloadGroups(std::function<void()> onDone) {
 QString MainWindow::rootFolderFor(const QString &path) const {
   QString best;
   for (const QString &root : m_folderModel->allFolders()) {
-    if (!path.startsWith(root))
+    if (!isWithin(path, root))
       continue;
     // A root nested inside another wins, so the innermost one owns the path.
     if (root.length() > best.length())
@@ -1662,7 +1689,7 @@ void MainWindow::reconcileFoldersUnder(const QString &rootPath) {
     return;
 
   for (const QString &folder : foldersHoldingPdfs()) {
-    if (folder == rootPath || folder.startsWith(rootPath + QDir::separator()))
+    if (isWithin(folder, rootPath))
       syncFolderGroup(folder);
   }
 }
