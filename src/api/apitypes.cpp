@@ -211,6 +211,7 @@ ApiRemoteEvent ApiRemoteEvent::fromJson(const QJsonObject& obj)
     event.noteId  = obj.value(QStringLiteral("note_id")).toInt(-1);
     event.tagId   = obj.value(QStringLiteral("tag_id")).toInt(-1);
     event.actorId = obj.value(QStringLiteral("actor_id")).toInt(-1);
+    event.userId  = obj.value(QStringLiteral("user_id")).toInt(-1);
     return event;
 }
 

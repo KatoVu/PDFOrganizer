@@ -21,6 +21,8 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <memory>
+
 static int g_failures = 0;
 static QTextStream out(stdout);
 
@@ -756,6 +758,29 @@ int main(int argc, char** argv)
             check(!g.deletedAt.isValid(), "restored group is live");
             // Deleted again so the session check below still counts three.
             alice.deleteGroup(doomedId, [&, done]() { done(); });
+        });
+    });
+
+    await("a removed member is told over the socket", [&](auto done) {
+        alice.createGroup(QStringLiteral("Kick"), [&, done](const ApiGroup& g) {
+            const int kickId = g.id;
+            alice.addMember(kickId, carolEmail, [&, done, kickId](const ApiMember& m) {
+                const int carolId = m.userId;
+                auto heard = std::make_shared<QMetaObject::Connection>();
+                *heard = QObject::connect(
+                    &carol, &ApiClient::remoteEvent,
+                    [&, done, heard, kickId, carolId](const ApiRemoteEvent& e) {
+                        if (e.type != QLatin1String(ApiRemoteEvent::MemberRemoved) ||
+                            e.groupId != kickId)
+                            return;
+                        QObject::disconnect(*heard);
+                        check(e.userId == carolId, "carol hears she was removed");
+                        // Deleted so the session check below still counts three.
+                        alice.deleteGroup(kickId, [done]() { done(); });
+                    });
+                check(carol.isRealtimeConnected(), "carol's socket is up");
+                alice.removeMember(kickId, carolId, []() {});
+            });
         });
     });
 

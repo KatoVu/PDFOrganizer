@@ -214,6 +214,7 @@ struct ApiRemoteEvent
     int     noteId  = -1;
     int     tagId   = -1;
     int     actorId = -1;
+    int     userId  = -1;   ///< The member added or removed, for group_member_*
 
     // Types worth branching on. Anything else still counts as "this group
     // moved", which is all the sync indicators need.
@@ -225,6 +226,7 @@ struct ApiRemoteEvent
     static constexpr auto NoteDeleted     = "note_deleted";
     static constexpr auto FileTagsChanged = "file_tags_changed";
     static constexpr auto GroupDeleted    = "group_deleted";
+    static constexpr auto MemberRemoved   = "group_member_removed";
 
     [[nodiscard]] bool isValid() const { return !type.isEmpty(); }
     /// True for anything that changes the group's tag vocabulary or a file's

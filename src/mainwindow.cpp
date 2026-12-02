@@ -1249,7 +1249,7 @@ void MainWindow::onRemoveFileRequested(const QString &filePath) {
       group.isOwner()
           ? QStringLiteral("Destroys the uploaded file for everyone. This "
                            "cannot be undone.")
-          : QStringLiteral("Only '%1's creator can delete the stored copy.")
+          : QStringLiteral("Only '%1's owner can delete the stored copy.")
                 .arg(group.name));
   layout->addWidget(purge);
 
@@ -1596,6 +1596,13 @@ void MainWindow::onRemoteEvent(const ApiRemoteEvent &event) {
     if (!byMe && before.isValid() &&
         event.type == QLatin1String(ApiRemoteEvent::GroupDeleted)) {
       showActivity(QStringLiteral("'%1' was deleted by its owner")
+                       .arg(before.name),
+                   10000);
+    }
+    if (!byMe && before.isValid() &&
+        event.type == QLatin1String(ApiRemoteEvent::MemberRemoved) &&
+        event.userId == m_api->currentUser().id) {
+      showActivity(QStringLiteral("You were removed from '%1' by its owner")
                        .arg(before.name),
                    10000);
     }
@@ -4259,12 +4266,12 @@ void MainWindow::refreshDetailPane() {
   const bool hasGroup = group.isValid();
   const bool isOwner = hasGroup && group.isOwner();
 
-  // Only the person who added the folder — the group's creator — may rename it
+  // Only the group's owner — whoever added the folder, unless they handed it on — may rename it
   // or change who is in it. Everyone else gets the roster and a way out.
   m_renameGroupBtn->setEnabled(isOwner && !group.isPersonal);
   m_renameGroupBtn->setToolTip(
       hasGroup && !isOwner
-          ? QStringLiteral("Only the group's creator can rename it")
+          ? QStringLiteral("Only the group's owner can rename it")
           : QString{});
   m_leaveGroupBtn->setEnabled(hasGroup && !group.isPersonal);
   m_leaveGroupBtn->setToolTip(
@@ -4300,7 +4307,7 @@ void MainWindow::refreshDetailPane() {
   m_inviteBtn->setEnabled(isOwner && !group.isPersonal);
   m_inviteEdit->setPlaceholderText(
       isOwner ? QStringLiteral("teammate@example.com")
-              : QStringLiteral("Only the group's creator can invite people"));
+              : QStringLiteral("Only the group's owner can invite people"));
 
   refreshMembers();
 
@@ -4443,7 +4450,7 @@ QWidget *MainWindow::buildMemberRow(const ApiMember &member,
   rl->addWidget(who);
   rl->addStretch();
 
-  auto *role = new QLabel(member.isOwner() ? QStringLiteral("creator")
+  auto *role = new QLabel(member.isOwner() ? QStringLiteral("owner")
                                            : QStringLiteral("member"),
                           row);
   role->setStyleSheet(member.isOwner()
