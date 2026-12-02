@@ -167,18 +167,22 @@ With no file selected, the shared controls are disabled.
 | Read files, tags and notes | Any member |
 | Add files, add/remove tags, write notes | Any member |
 | Edit or delete a note | Only the note's author. The group creator can't edit other people's notes |
-| Rename the group, invite/remove members | Only the group creator |
-| Leave the group | Any member |
+| Rename the group, invite/remove members, make someone else owner | Only the group owner |
+| Delete the group for everyone (restorable for 7 days) | Only the group owner |
+| Leave the group | Any member. An owner who leaves hands the group to the longest-standing member |
 
 Some details:
 
 - Duplicate names are disambiguated. `2023` under two roots shows as
   `Papers/2023` and `Invoices/2023`; two roots with the same basename become
   `Papers (Work)` and `Papers (Home)`.
-- Removing a watched folder keeps its groups by default. The confirmation dialog
-  shows how many groups are affected and offers to delete the ones you created.
-  This option is unchecked by default so other people's notes aren't deleted by
-  accident.
+- Removing a watched folder never touches the files on disk, and it can be
+  undone. The app keeps the folder's tags and group links, so the status bar's
+  Undo button, or adding the folder again later, restores it as it was. The
+  confirmation dialog offers to also leave the folder's groups (off by
+  default). Leaving never takes a group away from the other members.
+- A deleted group is hidden from everyone for 7 days and can be restored from
+  File ▸ Deleted Groups. After that it is purged.
 - Signing out clears the local id caches. On the next sign-in each directory is
   matched back to the group of the same name you already own, so nothing gets
   duplicated.
