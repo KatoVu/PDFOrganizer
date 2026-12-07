@@ -77,10 +77,23 @@ jobs:
             EXTRA+=(-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64")
             EXTRA+=(-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${EXTRA[@]}"
+          # The app compares this with GitHub's latest release to offer updates.
+          VERSION="${{ steps.version.outputs.version }}"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${EXTRA[@]}" \
+            -DPDFORG_VERSION="${VERSION#v}" -DBUILD_UPDATER_TEST=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      # Exercises this OS's self-update install step against a fake install.
+      - name: Updater test
+        shell: bash
+        run: |
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            ./build/Release/updater_test.exe
+          else
+            ./build/updater_test
+          fi
 
       # ── Package ────────────────────────────────────────────────────────────
       - name: Package (Windows)
@@ -177,6 +190,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      # The app refuses any download whose hash is not listed here.
+      - name: Checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS
 
       - name: Publish to the tag's release
         uses: softprops/action-gh-release@v2

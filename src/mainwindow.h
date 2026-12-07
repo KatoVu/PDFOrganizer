@@ -31,6 +31,7 @@ class PdfController;
 class TagController;
 class SearchFilterProxy;
 class ApiClient;
+class Updater;
 
 class FolderPanel;
 class ListView;
@@ -168,6 +169,9 @@ private slots:
     // ── Misc ──────────────────────────────────────────────────────────────────
     void openTagManager();
     void openSettings();
+    /// Asks GitHub for a newer release. A manual check also reports
+    /// "up to date" and errors; the startup check stays quiet unless there is one.
+    void checkForUpdates(bool manual);
     void updateStatusBar();
     void applyDarkTheme(bool enabled);
     /// A panel switched from hidden to shown resets to its default width;
@@ -544,6 +548,7 @@ private:
     PdfController*   m_pdfCtrl     = nullptr;
     TagController*   m_tagCtrl     = nullptr;
     ApiClient*       m_api         = nullptr;
+    Updater*         m_updater     = nullptr;
 
     // ── Views ─────────────────────────────────────────────────────────────────
     QSplitter*       m_splitter    = nullptr;

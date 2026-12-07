@@ -7,6 +7,7 @@
 #include "models/tagmodel.h"
 #include "utils/pathutils.h"
 #include "utils/searchfilterproxy.h"
+#include "utils/updater.h"
 
 // ── Infrastructure
 // ────────────────────────────────────────────────────────────
@@ -40,6 +41,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -59,6 +61,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
@@ -149,6 +152,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   // Connect to the backend once the window is up, so any sign-in sheet has a
   // parent to centre on.
   QTimer::singleShot(0, this, &MainWindow::restoreSessionOrPrompt);
+
+  // Late enough not to compete with sign-in and the first scan.
+  QTimer::singleShot(5000, this, [this]() { checkForUpdates(false); });
 }
 
 MainWindow::~MainWindow() {
@@ -377,6 +383,110 @@ void MainWindow::initMenuBar() {
         this, QStringLiteral("Data Location"),
         QStringLiteral("Application data is stored at:\n\n%1").arg(dataDir()));
   });
+
+  helpMenu->addSeparator();
+  QAction *updateAct =
+      helpMenu->addAction(QStringLiteral("Check for &Updates…"));
+  connect(updateAct, &QAction::triggered, this,
+          [this]() { checkForUpdates(true); });
+}
+
+void MainWindow::checkForUpdates(bool manual) {
+  // One check at a time; a fresh Updater per check keeps no stale release.
+  if (m_updater)
+    return;
+  m_updater = new Updater(this);
+  auto done = [this]() {
+    m_updater->deleteLater();
+    m_updater = nullptr;
+  };
+
+  connect(m_updater, &Updater::failed, this,
+          [this, manual, done](const QString &message) {
+            if (manual)
+              QMessageBox::warning(this, QStringLiteral("Check for Updates"),
+                                   message);
+            done();
+          });
+  connect(m_updater, &Updater::upToDate, this, [this, manual, done]() {
+    if (manual)
+      QMessageBox::information(
+          this, QStringLiteral("Check for Updates"),
+          QStringLiteral("PDF Organizer %1 is the latest version.")
+              .arg(QCoreApplication::applicationVersion()));
+    done();
+  });
+  connect(m_updater, &Updater::updateAvailable, this, [this, done]() {
+    const bool self = m_updater->canSelfInstall();
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(QStringLiteral("Update Available"));
+    box.setText(QStringLiteral("PDF Organizer %1 is available. You have %2.")
+                    .arg(m_updater->latestVersion(),
+                         QCoreApplication::applicationVersion()));
+    box.setInformativeText(
+        self ? QStringLiteral("It installs in place and the app restarts.")
+             : QStringLiteral("This copy can't update itself; download the "
+                              "new version from the release page."));
+    if (!m_updater->releaseNotes().isEmpty())
+      box.setDetailedText(m_updater->releaseNotes());
+    QPushButton *go = box.addButton(self ? QStringLiteral("Update Now")
+                                         : QStringLiteral("Download"),
+                                    QMessageBox::AcceptRole);
+    box.addButton(QStringLiteral("Later"), QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() != go) {
+      done();
+      return;
+    }
+    if (!self) {
+      QDesktopServices::openUrl(m_updater->releasePage());
+      done();
+      return;
+    }
+
+    auto *progress = new QProgressDialog(
+        QStringLiteral("Downloading PDF Organizer %1…")
+            .arg(m_updater->latestVersion()),
+        QString(), 0, 0, this);
+    progress->setWindowTitle(QStringLiteral("Updating"));
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->show();
+    connect(m_updater, &Updater::progress, progress,
+            [progress](qint64 received, qint64 total) {
+              if (total > 0) {
+                progress->setMaximum(int(total / 1024));
+                progress->setValue(int(received / 1024));
+              }
+            });
+    // Replace the pre-check handlers: failures now always speak up.
+    disconnect(m_updater, &Updater::failed, this, nullptr);
+    connect(m_updater, &Updater::failed, this,
+            [this, progress, done](const QString &message) {
+              progress->deleteLater();
+              QMessageBox::warning(
+                  this, QStringLiteral("Update Failed"),
+                  QStringLiteral("%1\n\nYour current version was left as it "
+                                 "was.")
+                      .arg(message));
+              done();
+            });
+    connect(m_updater, &Updater::installed, this, [this, progress, done]() {
+      progress->deleteLater();
+      done();
+      const auto answer = QMessageBox::question(
+          this, QStringLiteral("Update Installed"),
+          QStringLiteral("The update is installed. Restart PDF Organizer now?"),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+      if (answer == QMessageBox::Yes) {
+        Updater::requestRelaunch();
+        close();
+      }
+    });
+    m_updater->downloadAndInstall();
+  });
+  m_updater->check();
 }
 
 void MainWindow::initStatusBar() {
