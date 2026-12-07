@@ -42,11 +42,13 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -286,7 +288,22 @@ class FileTag(Base):
     __table_args__ = (Index("ix_file_tags_tag", "tag_id"),)
 
 
+NOTE_KINDS = ("note", "highlight", "underline", "ink")
+
+# One counter across every note, bumped on each write, so a client can ask for
+# "everything after rev N" without trusting anyone's clock.
+notes_rev_seq = Sequence("notes_rev_seq")
+
+
 class Note(Base):
+    """A comment, a reply, or a mark on a page.
+
+    A row with no ``page`` is a file-level note. ``geometry`` holds polygons in
+    page fractions (0..1): text quads for highlight/underline, strokes for ink,
+    a single point for a pinned note. Replies set ``parent_id`` and carry no
+    anchor of their own.
+    """
+
     __tablename__ = "notes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -314,6 +331,39 @@ class Note(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notes.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(
+        String(16), default="note", server_default="note", nullable=False
+    )
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    geometry: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    quote: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # The content the anchor was drawn on; differs from the listing's current
+    # file_id once the PDF is re-registered with new bytes.
+    anchor_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), nullable=True
+    )
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rev: Mapped[int] = mapped_column(
+        BigInteger,
+        notes_rev_seq,
+        server_default=notes_rev_seq.next_value(),
+        nullable=False,
+    )
+
     author: Mapped[User] = relationship()
 
-    __table_args__ = (Index("ix_notes_group_file", "group_id", "group_file_id"),)
+    __table_args__ = (
+        Index("ix_notes_group_file", "group_id", "group_file_id"),
+        Index("ix_notes_file_rev", "group_file_id", "rev"),
+        UniqueConstraint("group_id", "client_id", name="uq_notes_group_client"),
+        CheckConstraint(
+            "kind IN ('note', 'highlight', 'underline', 'ink')", name="ck_notes_kind"
+        ),
+    )
