@@ -877,6 +877,69 @@ void ApiClient::askPaper(int groupId, int fileId, const QJsonArray &messages,
       std::move(onError));
 }
 
+void ApiClient::paper(int groupId, int fileId, Handler<ApiPaper> onOk,
+                      ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/files/%2/paper").arg(groupId).arg(fileId),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::resolvePaper(int groupId, int fileId, const QString &doi,
+                             const QString &arxivId, const QString &title,
+                             Handler<ApiPaper> onOk, ErrorHandler onError) {
+  QJsonObject body;
+  if (!doi.isEmpty())
+    body[QStringLiteral("doi")] = doi;
+  if (!arxivId.isEmpty())
+    body[QStringLiteral("arxiv_id")] = arxivId;
+  if (!title.isEmpty())
+    body[QStringLiteral("title")] = title;
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/paper/resolve").arg(groupId).arg(fileId),
+      body, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::editPaper(int groupId, int fileId, const ApiPaper &paper,
+                          Handler<ApiPaper> onOk, ErrorHandler onError) {
+  QJsonObject body = paper.toJson();
+  for (const char *serverOwned :
+       {"file_id", "work_type", "openalex_id", "cited_by_count", "source", "edited"})
+    body.remove(QLatin1String(serverOwned));
+  send(
+      "PUT", QStringLiteral("/groups/%1/files/%2/paper").arg(groupId).arg(fileId),
+      body, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::exportReferences(int groupId, const QString &format, int fileId,
+                                 Handler<QString> onOk, ErrorHandler onError) {
+  QString path = QStringLiteral("/groups/%1/references?format=%2").arg(groupId).arg(format);
+  if (fileId >= 0)
+    path += QStringLiteral("&file_id=%1").arg(fileId);
+  send(
+      "GET", path, {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(objectFrom(doc).value(QStringLiteral("text")).toString());
+      },
+      std::move(onError));
+}
+
 void ApiClient::setViewing(int groupId, int fileId) {
   if (groupId == m_viewingGroup && fileId == m_viewingFile)
     return;

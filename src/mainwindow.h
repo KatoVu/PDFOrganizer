@@ -146,6 +146,8 @@ private slots:
     void onLeaveGroup();
     void onDeleteGroupForEveryone();
     void showDeletedGroups();
+    /// Save the open group's papers, or one picked from a list, as BibTeX or RIS.
+    void exportReferences();
     /// Give up waiting on @p folderPath's deleted group and share the folder as
     /// a new group the caller owns. Only local files and tags go along.
     void startNewGroupFor(const QString& folderPath);
@@ -600,6 +602,7 @@ private:
     QAction*         m_signOutAction = nullptr;
     QAction*         m_joinFolderAction = nullptr;
     QAction*         m_deletedGroupsAction = nullptr;
+    QAction*         m_exportReferencesAction = nullptr;
     QAction*         m_deleteGroupAction = nullptr;
     QAction*         m_rotateCodeAction = nullptr;
 

@@ -7,6 +7,7 @@
  */
 
 #include "database/databasemanager.h"
+#include "utils/paperids.h"
 
 #include <QCoreApplication>
 #include <QSqlDatabase>
@@ -144,6 +145,21 @@ int main(int argc, char** argv)
     check(db.pageText(QStringLiteral("h1")).size() == 2
               && db.pageText(QStringLiteral("h1")).at(1).startsWith(QStringLiteral("We evaluate")),
           "a file's indexed text reads back page by page");
+
+    // ── Paper details ────────────────────────────────────────────────────────
+    db.setPaperCache(uuid, {{QStringLiteral("title"), QStringLiteral("Attention")}});
+    check(db.paperCache(uuid).value(QStringLiteral("title")).toString() == QStringLiteral("Attention"),
+          "a paper's details are kept for offline use");
+    check(db.paperCache(QStringLiteral("nobody")).isEmpty(), "an unknown file has no details");
+
+    const PaperIds printed = findPaperIds(QStringLiteral(
+        "Published in Nature. doi: 10.1038/s41586-021-03819-2. Preprint arXiv:2107.01234v2 [cs.LG]"));
+    check(printed.doi == QStringLiteral("10.1038/s41586-021-03819-2"), "a printed DOI is found without its trailing dot");
+    check(printed.arxivId == QStringLiteral("2107.01234"), "an arXiv id is found without its version");
+    check(findPaperIds(QStringLiteral("DOI: 10.48550/arXiv.1706.03762")).arxivId == QStringLiteral("1706.03762"),
+          "an arXiv DOI also gives the arXiv id");
+    check(findPaperIds(QStringLiteral("Version 10.2 of the tool, see figure 3.")).isEmpty(),
+          "numbers that only look a little like ids are ignored");
 
     // ── AI conversation, local only ──────────────────────────────────────────
     db.addAiLine(uuid, {QStringLiteral("summary"), QStringLiteral("model"), QStringLiteral("Gist."), {}});

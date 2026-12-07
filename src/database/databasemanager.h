@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QDateTime>
+#include <QJsonObject>
 #include "models/annotation.h"
 #include "models/pdffile.h"
 
@@ -34,6 +35,7 @@
  *                                            – notes, replies and page marks:
  *                                              the server's mirrored, plus
  *                                              local ones not sent yet
+ *   paper_local  (file_uuid, json)          – paper details as last fetched
  *   ai_local     (file_uuid, kind, role, text) – AI summary and chat, kept
  *                                              on this machine only
  *   annotation_cursors(group_id, remote_file_id, last_rev)
@@ -125,6 +127,10 @@ public:
     QStringList       pageText(const QString& hash) const;
     /// Drop text no file points at any more.
     void              pruneText();
+
+    // ── Paper details, as last fetched ────────────────────────────────────────
+    QJsonObject       paperCache(const QString& fileUuid) const;
+    bool              setPaperCache(const QString& fileUuid, const QJsonObject& json);
 
     // ── AI conversations (local and private) ──────────────────────────────────
     QList<AiLine>     aiLines(const QString& fileUuid) const;
