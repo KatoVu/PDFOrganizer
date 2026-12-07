@@ -286,6 +286,7 @@ void PaperPanel::refreshState()
                                           : tr("Sign in to look up this paper's details.");
     m_notice->setText(notice);
     m_notice->setVisible(!notice.isEmpty());
+    m_copyReference->setVisible(m_paper.isValid());
     m_copyReference->setEnabled(!m_busy);
     m_copyBibTeX->setVisible(online);
     m_copyBibTeX->setEnabled(!m_busy);

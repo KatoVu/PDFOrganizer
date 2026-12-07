@@ -75,6 +75,7 @@ private:
     QPushButton*    m_clearButton = nullptr;
     QVBoxLayout*    m_conversation = nullptr;
     QLabel*         m_emptyHint = nullptr;
+    QWidget*        m_composer = nullptr;
     QPlainTextEdit* m_input = nullptr;
     QPushButton*    m_askButton = nullptr;
 };

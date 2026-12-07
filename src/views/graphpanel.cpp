@@ -171,6 +171,9 @@ GraphPanel::GraphPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     missing->addWidget(scroll, 1);
     m_missing->hide();
     root->addWidget(m_missing, 2);
+    m_view->hide();
+    m_legend->hide();
+    root->addStretch();
 
     connect(m_scene, &QGraphicsScene::selectionChanged, this, [this] {
         const QList<QGraphicsItem*> chosen = m_scene->selectedItems();
@@ -293,6 +296,8 @@ void GraphPanel::plot(const ApiGraph& graph)
                                     : QString()));
     m_selected = -1;
     m_card->hide();
+    m_view->show();
+    m_legend->show();
     layoutPlot();
 }
 
