@@ -279,7 +279,7 @@ def missing_papers(
     centers = db.scalars(
         select(Work.id).where(
             Work.links_fetched_at.is_not(None),
-            or_(Work.id.in_(index.by_id), func.lower(Work.doi).in_(index.by_doi)),
+            or_(Work.id.in_(list(index.by_id)), func.lower(Work.doi).in_(list(index.by_doi))),
         )
     ).all()
     if not centers:

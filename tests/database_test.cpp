@@ -158,6 +158,9 @@ int main(int argc, char** argv)
     check(printed.arxivId == QStringLiteral("2107.01234"), "an arXiv id is found without its version");
     check(findPaperIds(QStringLiteral("DOI: 10.48550/arXiv.1706.03762")).arxivId == QStringLiteral("1706.03762"),
           "an arXiv DOI also gives the arXiv id");
+    check(findPaperIds(QStringLiteral("Available at https://doi.org/10.1145/3442188.3445922.")).doi
+              == QStringLiteral("10.1145/3442188.3445922"),
+          "a DOI printed as a link is found");
     check(findPaperIds(QStringLiteral("Version 10.2 of the tool, see figure 3.")).isEmpty(),
           "numbers that only look a little like ids are ignored");
 
