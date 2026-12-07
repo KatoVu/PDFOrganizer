@@ -11,16 +11,22 @@
  */
 
 #include "api/apiclient.h"
+#include "controllers/annotationstore.h"
+#include "database/databasemanager.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <memory>
 
 static int g_failures = 0;
@@ -359,6 +365,180 @@ int main(int argc, char** argv)
                 done();
             });
     });
+
+    // ── Page marks and threads ────────────────────────────────────────────────
+    out << Qt::endl << "annotations" << Qt::endl;
+    const QString markClientId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QJsonObject markPayload{
+        {QStringLiteral("client_id"), markClientId},
+        {QStringLiteral("kind"), QStringLiteral("highlight")},
+        {QStringLiteral("page"), 2},
+        {QStringLiteral("geometry"),
+         QJsonArray{QJsonArray{QJsonArray{0.1, 0.2}, QJsonArray{0.4, 0.2},
+                               QJsonArray{0.4, 0.22}, QJsonArray{0.1, 0.22}}}},
+        {QStringLiteral("quote"), QStringLiteral("sparse attention")},
+        {QStringLiteral("body"), QStringLiteral("Why block-sparse?")},
+    };
+    ApiNote mark;
+    await("alice highlights a passage", [&](auto done) {
+        alice.createAnnotation(groupId, fileId, markPayload, [&, done](const ApiNote& note) {
+            check(note.kind == QLatin1String("highlight") && note.page == 2, "kind and page come back");
+            check(note.geometry.size() == 1 && note.geometry.first().toArray().size() == 4,
+                  "geometry comes back");
+            check(note.clientId == markClientId && note.rev > 0, "client id and rev come back");
+            mark = note;
+            done();
+        });
+    });
+
+    await("sending the same mark twice makes one", [&](auto done) {
+        alice.createAnnotation(groupId, fileId, markPayload, [&, done](const ApiNote& note) {
+            check(note.id == mark.id, "a retry returns the same note");
+            done();
+        });
+    });
+
+    ApiNote reply;
+    await("bob replies to the highlight", [&](auto done) {
+        bob.createAnnotation(
+            groupId, fileId,
+            QJsonObject{{QStringLiteral("client_id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                        {QStringLiteral("parent_id"), mark.id},
+                        {QStringLiteral("body"), QStringLiteral("Memory, mostly.")}},
+            [&, done](const ApiNote& note) {
+                check(note.parentId == mark.id, "the reply hangs off the highlight");
+                reply = note;
+                done();
+            });
+    });
+
+    const qint64 beforeResolve = qMax(mark.rev, reply.rev);
+    await("bob resolves the thread", [&](auto done) {
+        bob.resolveNote(mark.id, true, [&, done](const ApiNote& note) {
+            check(note.resolved, "the thread is resolved");
+            done();
+        });
+    });
+
+    await("alice pulls only what changed", [&](auto done) {
+        alice.listNotesSince(groupId, fileId, beforeResolve, [&, done](const QList<ApiNote>& notes) {
+            check(notes.size() == 1 && notes.first().id == mark.id && notes.first().resolved,
+                  "only the resolved highlight is new");
+            done();
+        });
+    });
+
+    await("a deleted thread comes back as tombstones", [&](auto done) {
+        alice.deleteNote(mark.id, [&, done]() {
+            alice.listNotesSince(groupId, fileId, beforeResolve, [&, done](const QList<ApiNote>& notes) {
+                bool both = notes.size() == 2;
+                for (const ApiNote& note : notes)
+                    both = both && note.deleted;
+                check(both, "the highlight and its reply are both marked deleted");
+                done();
+            });
+        });
+    });
+
+    await("bob sees alice reading the file", [&](auto done) {
+        auto heard = std::make_shared<QMetaObject::Connection>();
+        *heard = QObject::connect(
+            &bob, &ApiClient::presenceChanged,
+            [&, done, heard](int g, int f, const QList<ApiViewer>& viewers) {
+                if (g != groupId || f != fileId || viewers.isEmpty())
+                    return;
+                QObject::disconnect(*heard);
+                check(viewers.first().name == QLatin1String("Alice"), "presence names the reader");
+                alice.setViewing(-1, -1);
+                done();
+            });
+        check(alice.isRealtimeConnected() && bob.isRealtimeConnected(), "both sockets are up");
+        alice.setViewing(groupId, fileId);
+    });
+
+    // ── The client's store, end to end ────────────────────────────────────────
+    out << Qt::endl << "annotation store" << Qt::endl;
+    {
+        DatabaseManager db;
+        check(db.open(tmp.filePath(QStringLiteral("store.db"))), "local database opens");
+        const QString uuid = db.ensureFileUuid(pdfPath);
+        AnnotationStore store(&db, &alice);
+
+        Annotation offline;
+        offline.fileUuid = uuid;
+        offline.body = QStringLiteral("Written before the file was shared.");
+        const QString noteId = store.create(offline);
+        await("a note on a file outside any group waits", [&](auto done) {
+            store.sync(uuid, [&, done] {
+                check(store.get(noteId).sync == Annotation::Sync::Create, "it is still pending");
+                done();
+            });
+        });
+
+        db.storeFolderGroup(QFileInfo(pdfPath).absolutePath(), groupId, QStringLiteral("smoke"));
+        db.storeRemoteFileId(groupId, uuid, fileId, hash);
+        int serverId = -1;
+        await("it goes up once the file is in the group", [&](auto done) {
+            store.sync(uuid, [&, done] {
+                const Annotation sent = store.get(noteId);
+                serverId = sent.serverId;
+                check(sent.sync == Annotation::Sync::Synced && serverId >= 0, "it is sent");
+                bob.listNotes(groupId, fileId, [&, done](const QList<ApiNote>& notes) {
+                    check(std::any_of(notes.cbegin(), notes.cend(),
+                                      [&](const ApiNote& n) { return n.clientId == noteId; }),
+                          "bob sees it");
+                    done();
+                });
+            });
+        });
+
+        await("bob's reply arrives on the next pull", [&](auto done) {
+            bob.createAnnotation(
+                groupId, fileId,
+                QJsonObject{{QStringLiteral("client_id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                            {QStringLiteral("parent_id"), serverId},
+                            {QStringLiteral("body"), QStringLiteral("Agreed.")}},
+                [&, done](const ApiNote&) {
+                    store.sync(uuid, [&, done] {
+                        const QList<Annotation> rows = store.forFile(uuid);
+                        check(std::any_of(rows.cbegin(), rows.cend(),
+                                          [&](const Annotation& a) {
+                                              return a.parentClientId == noteId && a.authorName == QLatin1String("Bob");
+                                          }),
+                              "the reply is threaded under alice's note");
+                        done();
+                    });
+                });
+        });
+
+        await("an edit goes up", [&](auto done) {
+            store.edit(noteId, QStringLiteral("Edited."));
+            store.sync(uuid, [&, done] {
+                const Annotation edited = store.get(noteId);
+                check(edited.sync == Annotation::Sync::Synced && edited.version == 2 && edited.body == QLatin1String("Edited."),
+                      "the server has the new text");
+                done();
+            });
+        });
+
+        await("a delete goes up and takes the thread", [&](auto done) {
+            store.remove(noteId);
+            store.sync(uuid, [&, done] {
+                const QList<Annotation> left = store.forFile(uuid);
+                check(std::none_of(left.cbegin(), left.cend(),
+                                   [&](const Annotation& a) {
+                                       return a.clientId == noteId || a.parentClientId == noteId;
+                                   }),
+                      "the thread is gone locally");
+                bob.listNotes(groupId, fileId, [&, done](const QList<ApiNote>& notes) {
+                    check(std::none_of(notes.cbegin(), notes.cend(),
+                                       [&](const ApiNote& n) { return n.clientId == noteId; }),
+                          "nor on the server");
+                    done();
+                });
+            });
+        });
+    }
 
     // ── Sync ──────────────────────────────────────────────────────────────────
     out << Qt::endl << "sync" << Qt::endl;

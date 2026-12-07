@@ -1,4 +1,5 @@
 #include "databasemanager.h"
+#include <QJsonDocument>
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QSqlRecord>
@@ -100,12 +101,38 @@ bool DatabaseManager::createSchema()
             )
         )"),
 
-        // Pending notes
+        // Notes, replies and marks: the server's rows mirrored, plus anything
+        // written here that has not reached it yet (sync_state != 'synced').
         QStringLiteral(R"(
-            CREATE TABLE IF NOT EXISTS pending_notes (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                pdf_id  INTEGER NOT NULL REFERENCES pdf_files(id) ON DELETE CASCADE,
-                body    TEXT    NOT NULL
+            CREATE TABLE IF NOT EXISTS annotations (
+                client_id        TEXT    PRIMARY KEY,
+                server_id        INTEGER NOT NULL DEFAULT -1,
+                file_uuid        TEXT    NOT NULL,
+                parent_client_id TEXT,
+                parent_server_id INTEGER NOT NULL DEFAULT -1,
+                kind             TEXT    NOT NULL DEFAULT 'note',
+                page             INTEGER NOT NULL DEFAULT -1,
+                geometry         TEXT,
+                quote            TEXT,
+                color            TEXT,
+                body             TEXT    NOT NULL DEFAULT '',
+                author_id        INTEGER NOT NULL DEFAULT -1,
+                author_name      TEXT,
+                version          INTEGER NOT NULL DEFAULT 0,
+                rev              INTEGER NOT NULL DEFAULT 0,
+                resolved         BOOLEAN NOT NULL DEFAULT 0,
+                anchor_current   BOOLEAN NOT NULL DEFAULT 1,
+                created_at       TEXT,
+                updated_at       TEXT,
+                sync_state       TEXT    NOT NULL DEFAULT 'create'
+            )
+        )"),
+        QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS annotation_cursors (
+                group_id       INTEGER NOT NULL,
+                remote_file_id INTEGER NOT NULL,
+                last_rev       INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (group_id, remote_file_id)
             )
         )"),
 
@@ -177,6 +204,7 @@ bool DatabaseManager::createSchema()
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_pdf_opened ON pdf_files(last_opened)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_identity_remote ON file_identity(group_id, remote_file_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_pending_tag_ops_folder ON pending_tag_ops(folder_path)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_annotations_file ON annotations(file_uuid)"),
     };
 
     for (const QString& stmt : ddl) {
@@ -234,6 +262,25 @@ bool DatabaseManager::createSchema()
             && !q.exec(QStringLiteral("ALTER TABLE pdf_files ADD COLUMN %1 %2").arg(column, type))) {
             qWarning() << "Could not add pdf_files." << column << q.lastError().text();
         }
+    }
+
+    if (m_db.tables().contains(QStringLiteral("pending_notes"))) {
+        QSqlQuery rows(m_db);
+        QList<QPair<QString, QString>> queued;
+        if (rows.exec(QStringLiteral(
+                "SELECT p.path, n.body FROM pending_notes n JOIN pdf_files p ON p.id = n.pdf_id ORDER BY n.id"))) {
+            while (rows.next())
+                queued.append({rows.value(0).toString(), rows.value(1).toString()});
+        }
+        for (const auto& [path, body] : queued) {
+            Annotation note;
+            note.clientId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            note.fileUuid = ensureFileUuid(path);
+            note.body = body;
+            note.createdAt = note.updatedAt = QDateTime::currentDateTimeUtc();
+            saveAnnotation(note);
+        }
+        q.exec(QStringLiteral("DROP TABLE pending_notes"));
     }
 
     // Drop the tables from the retired GitHub/Backblaze sync so old installs
@@ -767,7 +814,13 @@ bool DatabaseManager::clearRemoteCache()
         "DELETE FROM folder_groups WHERE group_name IS NULL"));
     const bool folders = q.exec(QStringLiteral(
         "UPDATE folder_groups SET group_id = -1"));
-    return files && orphans && folders;
+
+    // Another server's notes mean nothing here; only what was written on this
+    // machine and never sent is kept, to go up after the next sign-in.
+    const bool notes = q.exec(QStringLiteral(
+        "DELETE FROM annotations WHERE server_id >= 0 OR sync_state != 'create'"))
+        && q.exec(QStringLiteral("DELETE FROM annotation_cursors"));
+    return files && orphans && folders && notes;
 }
 
 // ── Folder → group mapping ────────────────────────────────────────────────────
@@ -861,44 +914,166 @@ QString DatabaseManager::folderForGroup(int groupId) const
 
 // ── Pending Notes ─────────────────────────────────────────────────────────────
 
-bool DatabaseManager::savePendingNote(int fileId, const QString& body)
+QList<int> DatabaseManager::getFilesWithPendingNotes() const
 {
-    QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("INSERT INTO pending_notes (pdf_id, body) VALUES (:f, :b)"));
-    q.bindValue(QStringLiteral(":f"), fileId);
-    q.bindValue(QStringLiteral(":b"), body);
-    return q.exec();
+    QList<int> result;
+    QSqlQuery q(QStringLiteral(R"(
+        SELECT DISTINCT p.id FROM annotations a
+        JOIN file_identity fi ON fi.uuid = a.file_uuid
+        JOIN pdf_files p ON p.path = fi.path
+        WHERE a.sync_state IN ('create', 'update', 'delete')
+    )"), m_db);
+    while (q.next())
+        result << q.value(0).toInt();
+    return result;
 }
 
-QStringList DatabaseManager::getPendingNotes(int fileId) const
+// ── Annotations ───────────────────────────────────────────────────────────────
+
+namespace {
+
+Annotation annotationFrom(const QSqlQuery& q)
 {
-    QStringList result;
+    Annotation a;
+    a.clientId       = q.value(0).toString();
+    a.serverId       = q.value(1).toInt();
+    a.fileUuid       = q.value(2).toString();
+    a.parentClientId = q.value(3).toString();
+    a.parentServerId = q.value(4).toInt();
+    a.kind           = q.value(5).toString();
+    a.page           = q.value(6).toInt();
+    a.geometry       = Annotation::geometryFromJson(QJsonDocument::fromJson(q.value(7).toByteArray()).array());
+    a.quote          = q.value(8).toString();
+    a.color          = q.value(9).toString();
+    a.body           = q.value(10).toString();
+    a.authorId       = q.value(11).toInt();
+    a.authorName     = q.value(12).toString();
+    a.version        = q.value(13).toInt();
+    a.rev            = q.value(14).toLongLong();
+    a.resolved       = q.value(15).toBool();
+    a.anchorCurrent  = q.value(16).toBool();
+    a.createdAt      = QDateTime::fromString(q.value(17).toString(), Qt::ISODateWithMs);
+    a.updatedAt      = QDateTime::fromString(q.value(18).toString(), Qt::ISODateWithMs);
+    a.sync           = Annotation::syncFromName(q.value(19).toString());
+    return a;
+}
+
+const QString kAnnotationColumns = QStringLiteral(
+    "client_id, server_id, file_uuid, parent_client_id, parent_server_id, kind, page, geometry, quote, "
+    "color, body, author_id, author_name, version, rev, resolved, anchor_current, created_at, updated_at, "
+    "sync_state");
+
+}
+
+bool DatabaseManager::saveAnnotation(const Annotation& a)
+{
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("SELECT body FROM pending_notes WHERE pdf_id = :f ORDER BY id ASC"));
-    q.bindValue(QStringLiteral(":f"), fileId);
+    q.prepare(QStringLiteral("INSERT OR REPLACE INTO annotations (%1) VALUES "
+                             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                  .arg(kAnnotationColumns));
+    q.addBindValue(a.clientId);
+    q.addBindValue(a.serverId);
+    q.addBindValue(a.fileUuid);
+    q.addBindValue(a.parentClientId.isEmpty() ? QVariant() : QVariant(a.parentClientId));
+    q.addBindValue(a.parentServerId);
+    q.addBindValue(a.kind);
+    q.addBindValue(a.page);
+    q.addBindValue(a.geometry.isEmpty()
+                       ? QVariant()
+                       : QVariant(QJsonDocument(Annotation::geometryToJson(a.geometry)).toJson(QJsonDocument::Compact)));
+    q.addBindValue(a.quote);
+    q.addBindValue(a.color);
+    q.addBindValue(a.body);
+    q.addBindValue(a.authorId);
+    q.addBindValue(a.authorName);
+    q.addBindValue(a.version);
+    q.addBindValue(a.rev);
+    q.addBindValue(a.resolved);
+    q.addBindValue(a.anchorCurrent);
+    q.addBindValue(a.createdAt.toUTC().toString(Qt::ISODateWithMs));
+    q.addBindValue(a.updatedAt.toUTC().toString(Qt::ISODateWithMs));
+    q.addBindValue(Annotation::syncName(a.sync));
+    if (!q.exec()) {
+        qWarning() << "saveAnnotation failed:" << q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+Annotation DatabaseManager::annotation(const QString& clientId) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT %1 FROM annotations WHERE client_id = ?").arg(kAnnotationColumns));
+    q.addBindValue(clientId);
+    if (q.exec() && q.next())
+        return annotationFrom(q);
+    return {};
+}
+
+QString DatabaseManager::annotationIdForServer(int serverId) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT client_id FROM annotations WHERE server_id = ?"));
+    q.addBindValue(serverId);
+    if (q.exec() && q.next())
+        return q.value(0).toString();
+    return {};
+}
+
+QList<Annotation> DatabaseManager::annotationsForFile(const QString& fileUuid) const
+{
+    QList<Annotation> result;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT %1 FROM annotations WHERE file_uuid = ? ORDER BY created_at, rowid")
+                  .arg(kAnnotationColumns));
+    q.addBindValue(fileUuid);
     if (q.exec()) {
-        while (q.next()) {
-            result << q.value(0).toString();
-        }
+        while (q.next())
+            result << annotationFrom(q);
     }
     return result;
 }
 
-bool DatabaseManager::clearPendingNotes(int fileId)
+bool DatabaseManager::removeAnnotation(const QString& clientId)
 {
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("DELETE FROM pending_notes WHERE pdf_id = :f"));
-    q.bindValue(QStringLiteral(":f"), fileId);
+    q.prepare(QStringLiteral("DELETE FROM annotations WHERE client_id = ? OR parent_client_id = ?"));
+    q.addBindValue(clientId);
+    q.addBindValue(clientId);
     return q.exec();
 }
 
-QList<int> DatabaseManager::getFilesWithPendingNotes() const
+QStringList DatabaseManager::filesWithPendingAnnotations() const
 {
-    QList<int> result;
-    QSqlQuery q(QStringLiteral("SELECT DISTINCT pdf_id FROM pending_notes"), m_db);
+    QStringList result;
+    QSqlQuery q(QStringLiteral(
+        "SELECT DISTINCT file_uuid FROM annotations WHERE sync_state IN ('create', 'update', 'delete')"), m_db);
     while (q.next())
-        result << q.value(0).toInt();
+        result << q.value(0).toString();
     return result;
+}
+
+qint64 DatabaseManager::annotationCursor(int groupId, int remoteFileId) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral(
+        "SELECT last_rev FROM annotation_cursors WHERE group_id = ? AND remote_file_id = ?"));
+    q.addBindValue(groupId);
+    q.addBindValue(remoteFileId);
+    if (q.exec() && q.next())
+        return q.value(0).toLongLong();
+    return 0;
+}
+
+bool DatabaseManager::setAnnotationCursor(int groupId, int remoteFileId, qint64 rev)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral(
+        "INSERT OR REPLACE INTO annotation_cursors (group_id, remote_file_id, last_rev) VALUES (?, ?, ?)"));
+    q.addBindValue(groupId);
+    q.addBindValue(remoteFileId);
+    q.addBindValue(rev);
+    return q.exec();
 }
 
 // ── Pending tag vocabulary ops ────────────────────────────────────────────────

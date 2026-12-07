@@ -164,6 +164,19 @@ public:
     void updateNote (int noteId, const QString& body, int knownVersion,
                      Handler<ApiNote> onOk, ErrorHandler onError = {});
     void deleteNote (int noteId, VoidHandler onOk, ErrorHandler onError = {});
+    /// Create from a full payload (anchor, thread, client_id …) as the notes
+    /// endpoint accepts it. Retrying with the same client_id is safe.
+    void createAnnotation(int groupId, int fileId, const QJsonObject& payload,
+                          Handler<ApiNote> onOk, ErrorHandler onError = {});
+    /// Everything that changed after @p sinceRev, deletions included.
+    void listNotesSince(int groupId, int fileId, qint64 sinceRev,
+                        Handler<QList<ApiNote>> onOk, ErrorHandler onError = {});
+    void resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
+                     ErrorHandler onError = {});
+
+    /// Tell the group which file this user is reading; fileId -1 means none.
+    /// Re-sent automatically after the socket reconnects.
+    void setViewing(int groupId, int fileId);
 
     // ── Sync ──────────────────────────────────────────────────────────────────
     void syncStatus (int groupId, Handler<ApiSyncStatus> onOk,
@@ -210,6 +223,8 @@ signals:
     /// away. Not emitted for the first connect right after signing in; that
     /// case is already covered by whatever ran the sign-in.
     void backOnline();
+    /// Who is reading a group's file right now, the signed-in user included.
+    void presenceChanged(int groupId, int fileId, const QList<ApiViewer>& viewers);
 
 private:
     using RawHandler = std::function<void(const QJsonDocument&)>;
@@ -247,5 +262,8 @@ private:
     /// emitted) on the reconnect that follows — so the very first connect
     /// after sign-in, which starts with this false, stays silent.
     bool                  m_realtimeWasDown = false;
+    int                   m_viewingGroup = -1;
+    int                   m_viewingFile = -1;
     void connectWebSocket();
+    void sendViewing();
 };

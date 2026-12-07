@@ -11,6 +11,7 @@
 
 // ── Infrastructure
 // ────────────────────────────────────────────────────────────
+#include "controllers/annotationstore.h"
 #include "controllers/folderwatcher.h"
 #include "controllers/pdfcontroller.h"
 #include "controllers/tagcontroller.h"
@@ -189,6 +190,7 @@ void MainWindow::initControllers() {
   }
 
   m_api = new ApiClient(this);
+  m_store = new AnnotationStore(m_db, m_api, this);
 
   // Only ever runs while signed in — started in onSignedIn(), stopped on
   // sign-out or session expiry. Each tick is a no-op unless the realtime
@@ -779,6 +781,30 @@ void MainWindow::connectSignals() {
     if (signedIn)
       saveSession();
   });
+  const auto sendPendingNotes = [this]() {
+    if (!m_api->isAuthenticated())
+      return;
+    for (const QString &uuid : m_db->filesWithPendingAnnotations())
+      m_store->sync(uuid);
+  };
+  connect(m_api, &ApiClient::authenticatedChanged, this, sendPendingNotes);
+  connect(m_api, &ApiClient::backOnline, this, sendPendingNotes);
+  connect(m_store, &AnnotationStore::changed, this, [this](const QString &uuid) {
+    if (!m_selectedFilePath.isEmpty() && uuid == m_db->fileUuid(m_selectedFilePath))
+      drawNotes();
+    const QString path = m_db->pathForUuid(uuid);
+    if (!path.isEmpty())
+      refreshPendingMetaMarks(groupFolderFor(path));
+  });
+  connect(m_store, &AnnotationStore::problem, this, [this](const QString &message) {
+    QWidget *parent = m_reader && m_reader->isActiveWindow()
+                          ? static_cast<QWidget *>(m_reader)
+                          : static_cast<QWidget *>(this);
+    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Notes"),
+                                message, QMessageBox::Ok, parent);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+  });
   // Someone else changed something shared, so this machine's ahead/behind
   // counts are stale — the indicators say so without anyone clicking anything.
   connect(m_api, &ApiClient::remoteEvent, this, &MainWindow::onRemoteEvent);
@@ -951,7 +977,6 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
 
   if (isWithin(m_selectedFilePath, path)) {
     m_selectedFilePath.clear();
-    m_notes.clear();
     m_members.clear();
   }
   if (isWithin(m_selectedFolderPath, path))
@@ -1002,7 +1027,6 @@ void MainWindow::onFileActivated(const QString &filePath) {
 
 void MainWindow::onFileSelected(const QString &filePath) {
   m_selectedFilePath = filePath;
-  m_notes.clear();
   m_members.clear();
   refreshDetailPane();
   if (m_rightTabs)
@@ -1020,7 +1044,6 @@ void MainWindow::onFolderSelected(const QString &folderPath) {
     const QString fileFolder = groupFolderFor(m_selectedFilePath);
     if (folderPath.isEmpty() || fileFolder != folderPath) {
       m_selectedFilePath.clear();
-      m_notes.clear();
       m_members.clear();
     }
   }
@@ -1450,7 +1473,6 @@ void MainWindow::onRemoveFileRequested(const QString &filePath) {
             m_db->deleteFile(filePath);
             if (m_selectedFilePath == filePath) {
               m_selectedFilePath.clear();
-              m_notes.clear();
             }
           } else {
             // Worth interrupting for: the file is still on disk, so the next
@@ -1646,7 +1668,6 @@ void MainWindow::onSignOut() {
   m_notesPollTimer->stop();
 
   m_groups.clear();
-  m_notes.clear();
   m_members.clear();
   m_foldersTracking.clear();
 
@@ -1731,13 +1752,13 @@ void MainWindow::onRemoteEvent(const ApiRemoteEvent &event) {
     });
   }
 
-  if (event.touchesNotes() && isActiveGroup) {
-    // Only worth re-fetching if the note is about the file being looked at.
-    // refreshNotes() works that out from the selection, so the check here is
-    // just to avoid a request for a note attached to some other file.
-    const int shownFileId =
-        m_db->remoteFileId(event.groupId, m_db->fileUuid(m_selectedFilePath));
-    if (event.fileId < 0 || event.fileId == shownFileId)
+  if (event.touchesNotes()) {
+    // Pull only the file the note is on, whether it is selected here or open
+    // in the reader; the store tells whoever is showing it.
+    const QString uuid = m_store->fileForRemote(event.groupId, event.fileId);
+    if (!uuid.isEmpty())
+      m_store->sync(uuid);
+    else if (event.fileId < 0 && isActiveGroup)
       refreshNotes();
   }
 
@@ -2684,62 +2705,29 @@ void MainWindow::onAddNote() {
   if (body.isEmpty())
     return;
 
-  const int groupId = activeGroupId();
-  if (groupId < 0 || m_selectedFilePath.isEmpty())
+  if (activeGroupId() < 0 || m_selectedFilePath.isEmpty())
     return;
 
-  const PdfFile f = m_pdfModel->fileByPath(m_selectedFilePath);
-  if (!f.isValid())
+  const QString uuid = m_db->ensureFileUuid(m_selectedFilePath);
+  if (uuid.isEmpty())
     return;
 
-  const QString filePath = m_selectedFilePath;
-  const int localFileId = f.id;
-
-  // The editor empties as soon as the note is taken, so the user can carry on
-  // typing the next one. Nothing can lose the text after this point: every
-  // failure path below queues it locally rather than dropping it.
+  // From here the note is in the local store, so nothing can lose it: the
+  // store sends it now if the file is in the group, or once it gets there.
   m_noteEdit->clear();
+  Annotation note;
+  note.fileUuid = uuid;
+  note.body = body;
+  m_store->create(note);
 
-  // Keep it on this machine instead of sending it. Signed out, or a file this
-  // group has never been told about — either way there is nowhere to attach a
-  // note yet, and it goes up with the file itself when that finally happens.
-  //
-  // Writing a note does not make the folder out of sync and does not light the
-  // Sync button up. A note is an edit, not a transfer.
-  const auto queue = [this, localFileId, filePath, body]() {
-    m_db->savePendingNote(localFileId, body);
-    m_pdfModel->setPendingMeta(filePath, true);
-    refreshNotes();
+  // Deliberately no resolveRemoteFile: writing a note must not be what pushes
+  // a file into the group. A note on a PDF nobody has shared waits for it.
+  if (!m_api->isAuthenticated() || !m_store->targetFor(uuid).isValid()) {
+    m_pdfModel->setPendingMeta(m_selectedFilePath, true);
     showActivity(
         QStringLiteral("Note saved on this machine — it goes up with this file"),
         6000);
-  };
-
-  // Deliberately *not* resolveRemoteFile: asking where to put a note must not
-  // be what pushes a file into the group. A note on a PDF nobody has shared
-  // waits for the PDF.
-  const int remoteFileId = knownRemoteFileId(groupId, filePath);
-  if (!m_api->isAuthenticated() || remoteFileId < 0) {
-    queue();
-    return;
   }
-
-  m_api->createNote(
-      groupId, remoteFileId, body,
-      [this, filePath](const ApiNote &) {
-        // Straight back from the server, so the note appears with its real
-        // author and timestamp rather than a local guess.
-        if (filePath == m_selectedFilePath)
-          refreshNotes();
-        showActivity(QStringLiteral("✓ Note added"), 4000);
-      },
-      [this, queue](const ApiError &error) {
-        // The note is not lost because the network was: it goes into the same
-        // queue an offline note would.
-        queue();
-        if (!error.isNetworkFailure())
-          showError(error);
-      });
 }
 
 void MainWindow::pollNotesIfDisconnected() {
@@ -2753,112 +2741,43 @@ void MainWindow::pollNotesIfDisconnected() {
 }
 
 void MainWindow::refreshNotes() {
-  // Clear the existing bubbles first so a failed reload does not leave stale
-  // notes on screen.
+  drawNotes();
+  const QString uuid = m_selectedFilePath.isEmpty()
+                           ? QString()
+                           : m_db->fileUuid(m_selectedFilePath);
+  if (!uuid.isEmpty())
+    m_store->sync(uuid);
+}
+
+void MainWindow::drawNotes() {
   while (QLayoutItem *item = m_notesLayout->takeAt(0)) {
-    delete item->widget();
+    if (QWidget *widget = item->widget()) {
+      widget->hide();
+      widget->deleteLater();
+    }
     delete item;
   }
 
-  const int groupId = activeGroupId();
-  const PdfFile file = m_pdfModel->fileByPath(m_selectedFilePath);
-  if (!file.isValid()) {
-    m_notes.clear();
-    m_notesLayout->addStretch();
-    return;
+  const QString uuid = m_selectedFilePath.isEmpty()
+                           ? QString()
+                           : m_db->fileUuid(m_selectedFilePath);
+  if (!uuid.isEmpty()) {
+    // Comments only: bare highlights and drawings live on the page.
+    const QList<Annotation> rows = m_store->forFile(uuid);
+    for (const Annotation &note : rows) {
+      if (note.isReply() || note.body.isEmpty())
+        continue;
+      const auto replies = std::count_if(
+          rows.cbegin(), rows.cend(), [&note](const Annotation &a) {
+            return a.parentClientId == note.clientId;
+          });
+      m_notesLayout->addWidget(buildNoteBubble(note, int(replies)));
+    }
   }
-
-  // Notes written while offline are shown from the local queue, whatever the
-  // server does or does not have. They are the ones most easily believed lost,
-  // so they are the ones that must always be on screen.
-  const QStringList queued = m_db->getPendingNotes(file.id);
-  const auto drawQueued = [this, queued]() {
-    for (const QString &body : queued)
-      m_notesLayout->addWidget(buildQueuedNoteBubble(body));
-  };
-
-  if (groupId < 0 || !m_api->isAuthenticated()) {
-    m_notes.clear();
-    drawQueued();
-    m_notesLayout->addStretch();
-    return;
-  }
-
-  const QString uuid = m_db->fileUuid(m_selectedFilePath);
-  const int remoteFileId =
-      uuid.isEmpty() ? -1 : m_db->remoteFileId(groupId, uuid);
-  if (remoteFileId < 0) {
-    // Not registered in this group yet — the server cannot have notes for it,
-    // and we should not register a file just because it was clicked on.
-    m_notes.clear();
-    drawQueued();
-    m_notesLayout->addStretch();
-    return;
-  }
-
-  const QString pathAtRequest = m_selectedFilePath;
-  m_api->listNotes(
-      groupId, remoteFileId,
-      [this, pathAtRequest, drawQueued](const QList<ApiNote> &notes) {
-        // The user may have clicked elsewhere while this was in flight.
-        if (pathAtRequest != m_selectedFilePath)
-          return;
-
-        m_notes = notes;
-        while (QLayoutItem *item = m_notesLayout->takeAt(0)) {
-          delete item->widget();
-          delete item;
-        }
-
-        for (const ApiNote &note : m_notes)
-          m_notesLayout->addWidget(buildNoteBubble(note));
-        // Queued notes sit after the real ones: they are the newest, and they
-        // are the ones still waiting to become real.
-        drawQueued();
-
-        m_notesLayout->addStretch();
-      },
-      [this, pathAtRequest, drawQueued](const ApiError &) {
-        // An unreachable server should not hide the notes this machine wrote.
-        if (pathAtRequest != m_selectedFilePath)
-          return;
-        m_notes.clear();
-        drawQueued();
-        m_notesLayout->addStretch();
-      });
+  m_notesLayout->addStretch();
 }
 
-QWidget *MainWindow::buildQueuedNoteBubble(const QString &body) {
-  auto *bubble = new QWidget;
-  bubble->setObjectName(QStringLiteral("queuedNoteBubble"));
-  bubble->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
-  auto *bl = new QVBoxLayout(bubble);
-  bl->setContentsMargins(10, 8, 10, 8);
-  bl->setSpacing(6);
-
-  auto *header = new QLabel(QStringLiteral("You · not synced yet"), bubble);
-  QFont hfont = header->font();
-  hfont.setBold(true);
-  header->setFont(hfont);
-  header->setStyleSheet(QStringLiteral("color: #d0a24c; font-size: 9pt;"));
-  header->setToolTip(
-      QStringLiteral("Written on this machine and not sent yet. Sync this "
-                     "folder to share it with the group."));
-  bl->addWidget(header);
-
-  auto *text = new QLabel(body, bubble);
-  text->setWordWrap(true);
-  text->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  bl->addWidget(text);
-
-  bubble->setStyleSheet(
-      QStringLiteral("QWidget#queuedNoteBubble { background: "
-                     "rgba(208,162,76,0.08); border: 1px "
-                     "dashed rgba(208,162,76,0.35); border-radius: 8px; }"));
-  return bubble;
-}
-
-QWidget *MainWindow::buildNoteBubble(const ApiNote &note) {
+QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
   auto *bubble = new QWidget;
   bubble->setObjectName(QStringLiteral("noteBubble"));
   bubble->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
@@ -2867,11 +2786,12 @@ QWidget *MainWindow::buildNoteBubble(const ApiNote &note) {
   bl->setSpacing(6);
 
   auto *headerRow = new QHBoxLayout;
-  auto *header =
-      new QLabel(QStringLiteral("%1 · %2").arg(
-                     note.authorName, note.createdAt.toLocalTime().toString(
-                                          QStringLiteral("yyyy-MM-dd hh:mm"))),
-                 bubble);
+  QString heading = QStringLiteral("%1 · %2").arg(
+      note.authorName.isEmpty() ? QStringLiteral("You") : note.authorName,
+      note.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd hh:mm")));
+  if (note.isAnchored())
+    heading += QStringLiteral(" · p. %1").arg(note.page + 1);
+  auto *header = new QLabel(heading, bubble);
   QFont hfont = header->font();
   hfont.setBold(true);
   header->setFont(hfont);
@@ -2881,7 +2801,7 @@ QWidget *MainWindow::buildNoteBubble(const ApiNote &note) {
 
   // Edit and Delete appear only on your own notes. The backend refuses them
   // for anyone else regardless, so this is presentation, not enforcement.
-  if (note.editable) {
+  if (m_store->canEdit(note)) {
     auto *editBtn = new QPushButton(QStringLiteral("Edit"), bubble);
     auto *deleteBtn = new QPushButton(QStringLiteral("Delete"), bubble);
     for (QPushButton *button : {editBtn, deleteBtn}) {
@@ -2900,18 +2820,46 @@ QWidget *MainWindow::buildNoteBubble(const ApiNote &note) {
   }
   bl->addLayout(headerRow);
 
+  if (!note.quote.trimmed().isEmpty()) {
+    QString quote = note.quote.simplified();
+    if (quote.size() > 160)
+      quote = quote.left(160).trimmed() + QStringLiteral("…");
+    auto *quoteLabel = new QLabel(QStringLiteral("“%1”").arg(quote), bubble);
+    quoteLabel->setWordWrap(true);
+    quoteLabel->setStyleSheet(
+        QStringLiteral("color: #8a8d95; font-style: italic;"));
+    bl->addWidget(quoteLabel);
+  }
+
   auto *body = new QLabel(note.body, bubble);
   body->setWordWrap(true);
   body->setTextInteractionFlags(Qt::TextSelectableByMouse);
   bl->addWidget(body);
 
-  if (note.version > 1) {
-    auto *edited = new QLabel(QStringLiteral("edited %1")
-                                  .arg(note.updatedAt.toLocalTime().toString(
-                                      QStringLiteral("yyyy-MM-dd hh:mm"))),
-                              bubble);
-    edited->setStyleSheet(QStringLiteral("color: #6a6d75; font-size: 8pt;"));
-    bl->addWidget(edited);
+  QStringList footer;
+  if (note.isPending())
+    footer << QStringLiteral("not sent yet");
+  else if (note.sync == Annotation::Sync::Rejected)
+    footer << QStringLiteral("not shared");
+  else if (note.version > 1)
+    footer << QStringLiteral("edited %1").arg(note.updatedAt.toLocalTime().toString(
+        QStringLiteral("yyyy-MM-dd hh:mm")));
+  if (replies > 0)
+    footer << (replies == 1 ? QStringLiteral("1 reply")
+                            : QStringLiteral("%1 replies").arg(replies));
+  if (note.resolved)
+    footer << QStringLiteral("resolved");
+  if (!footer.isEmpty()) {
+    auto *meta = new QLabel(footer.join(QStringLiteral(" · ")), bubble);
+    meta->setStyleSheet(
+        note.isPending()
+            ? QStringLiteral("color: #d0a24c; font-size: 8pt;")
+            : QStringLiteral("color: #8a8d95; font-size: 8pt;"));
+    if (note.isPending())
+      meta->setToolTip(QStringLiteral(
+          "Written on this machine and not sent yet. It goes to the group "
+          "once this file is in it and you are online."));
+    bl->addWidget(meta);
   }
 
   bubble->setStyleSheet(QStringLiteral(
@@ -2920,7 +2868,7 @@ QWidget *MainWindow::buildNoteBubble(const ApiNote &note) {
   return bubble;
 }
 
-void MainWindow::editNote(const ApiNote &note) {
+void MainWindow::editNote(const Annotation &note) {
   QDialog dlg(this);
   dlg.setWindowTitle(QStringLiteral("Edit Note"));
   dlg.setMinimumWidth(420);
@@ -2940,35 +2888,11 @@ void MainWindow::editNote(const ApiNote &note) {
     return;
 
   const QString body = editor->toPlainText().trimmed();
-  if (body.isEmpty() || body == note.body)
-    return;
-
-  // Sending the version we displayed means a copy of this note edited
-  // elsewhere in the meantime is reported instead of silently overwritten.
-  m_api->updateNote(
-      note.id, body, note.version, [this](const ApiNote &) { refreshNotes(); },
-      [this, body](const ApiError &error) {
-        if (error.code != QLatin1String(ApiError::StaleNote)) {
-          showError(error);
-          return;
-        }
-
-        const QString current =
-            error.detail.value(QStringLiteral("current_body")).toString();
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Warning);
-        box.setWindowTitle(QStringLiteral("Note Changed Elsewhere"));
-        box.setText(error.message);
-        box.setInformativeText(
-            QStringLiteral("Now saved:\n%1\n\nYour edit:\n%2")
-                .arg(current, body));
-        box.setStandardButtons(QMessageBox::Ok);
-        box.exec();
-        refreshNotes();
-      });
+  if (!body.isEmpty())
+    m_store->edit(note.clientId, body);
 }
 
-void MainWindow::deleteNote(const ApiNote &note) {
+void MainWindow::deleteNote(const Annotation &note) {
   const auto reply = QMessageBox::question(
       this, QStringLiteral("Delete Note"),
       QStringLiteral("Delete this note? This cannot be undone."),
@@ -2976,7 +2900,7 @@ void MainWindow::deleteNote(const ApiNote &note) {
   if (reply != QMessageBox::Yes)
     return;
 
-  m_api->deleteNote(note.id, [this]() { refreshNotes(); });
+  m_store->remove(note.clientId);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4017,54 +3941,28 @@ void MainWindow::syncNextPendingNote(int groupId, QList<int> pendingFiles,
     return;
   }
   const int fileId = pendingFiles.takeFirst();
-  const QList<PdfFile> files = m_pdfModel->allFiles();
-  PdfFile target;
-  for (const PdfFile &f : files) {
+  const auto next = [this, groupId, pendingFiles, onDone]() {
+    syncNextPendingNote(groupId, pendingFiles, onDone);
+  };
+  QString path;
+  for (const PdfFile &f : m_pdfModel->allFiles()) {
     if (f.id == fileId) {
-      target = f;
+      path = f.filePath;
       break;
     }
   }
-  if (!target.isValid()) {
-    syncNextPendingNote(groupId, pendingFiles, onDone);
+  const QString uuid = path.isEmpty() ? QString() : m_db->fileUuid(path);
+  if (uuid.isEmpty()) {
+    next();
     return;
   }
 
-  const QStringList notes = m_db->getPendingNotes(fileId);
-  if (notes.isEmpty()) {
-    syncNextPendingNote(groupId, pendingFiles, onDone);
-    return;
-  }
-
+  // Unlike writing a note, syncing is the moment a file joins its group, so
+  // registering it here is what lets notes made before that go up.
   resolveRemoteFile(
-      groupId, target.filePath,
-      [this, groupId, target, fileId, notes, pendingFiles,
-       onDone](int remoteFileId) {
-        syncNotesForFile(groupId, remoteFileId, fileId, notes,
-                         [this, groupId, pendingFiles, onDone]() {
-                           syncNextPendingNote(groupId, pendingFiles, onDone);
-                         });
-      },
-      [this, groupId, pendingFiles, onDone](const ApiError &) {
-        syncNextPendingNote(groupId, pendingFiles, onDone);
-      });
-}
-
-void MainWindow::syncNotesForFile(int groupId, int remoteFileId,
-                                  int localFileId, QStringList notes,
-                                  std::function<void()> onDone) {
-  if (notes.isEmpty()) {
-    m_db->clearPendingNotes(localFileId);
-    onDone();
-    return;
-  }
-  const QString body = notes.takeFirst();
-  m_api->createNote(groupId, remoteFileId, body,
-                    [this, groupId, remoteFileId, localFileId, notes,
-                     onDone](const ApiNote &) {
-                      syncNotesForFile(groupId, remoteFileId, localFileId,
-                                       notes, onDone);
-                    });
+      groupId, path,
+      [this, uuid, next](int) { m_store->sync(uuid, next); },
+      [next](const ApiError &) { next(); });
 }
 
 void MainWindow::uploadNext(int groupId, QList<ApiFile> pending, int uploaded,
