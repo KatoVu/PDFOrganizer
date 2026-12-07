@@ -567,6 +567,13 @@ void ReaderPane::openSearch()
     m_searchEdit->selectAll();
 }
 
+void ReaderPane::search(const QString& text)
+{
+    openSearch();
+    if (m_searchBar->isVisible())
+        m_searchEdit->setText(text);
+}
+
 void ReaderPane::closeSearch()
 {
     m_searchBar->hide();

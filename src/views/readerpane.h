@@ -47,6 +47,8 @@ public:
     /// Space in the title strip for presence avatars and similar.
     QHBoxLayout* stripExtras() const { return m_stripExtras; }
 
+    /// Open the find bar on @p text and jump to its first hit.
+    void search(const QString& text);
     void setTool(PageView::Tool tool);
     void setFocusMode(bool on);
 

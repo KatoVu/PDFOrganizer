@@ -2,6 +2,8 @@
 #include "utils/pathutils.h"
 #include "models/pdfmodel.h"
 
+#include <QFileInfo>
+
 SearchFilterProxy::SearchFilterProxy(QObject* parent)
     : QSortFilterProxyModel(parent)
 {
@@ -27,9 +29,24 @@ void SearchFilterProxy::setFolderFilter(const QString& folderPath)
     invalidateFilter();
 }
 
+void SearchFilterProxy::setTextMatches(const QSet<QString>& paths)
+{
+    if (paths == m_textMatches)
+        return;
+    m_textMatches = paths;
+    invalidateFilter();
+}
+
+bool SearchFilterProxy::matchedOnlyByText(const QString& path) const
+{
+    return !m_searchText.isEmpty() && m_textMatches.contains(path)
+           && !QFileInfo(path).fileName().contains(m_searchText, Qt::CaseInsensitive);
+}
+
 void SearchFilterProxy::clearFilters()
 {
     m_searchText.clear();
+    m_textMatches.clear();
     m_activeTags.clear();
     m_folderFilter.clear();
     invalidateFilter();
@@ -56,10 +73,12 @@ bool SearchFilterProxy::filterAcceptsRow(int sourceRow,
         }
     }
 
-    // ── Text search (name OR tags) ────────────────────────────────────────────
+    // ── Text search (name OR tags OR page text) ───────────────────────────────
     if (!m_searchText.isEmpty()) {
         const QString name = idx.data(PdfModel::FileNameRole).toString();
         if (name.contains(m_searchText, Qt::CaseInsensitive))
+            return true;
+        if (m_textMatches.contains(idx.data(PdfModel::FilePathRole).toString()))
             return true;
 
         const QStringList tags = idx.data(PdfModel::TagsRole).toStringList();

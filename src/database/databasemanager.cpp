@@ -256,12 +256,32 @@ bool DatabaseManager::createSchema()
     const QList<QPair<QString, QString>> readerColumns = {
         {QStringLiteral("last_page"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
         {QStringLiteral("zoom"),      QStringLiteral("REAL NOT NULL DEFAULT 0")},
+        {QStringLiteral("text_hash"),  QStringLiteral("TEXT")},
+        {QStringLiteral("text_stamp"), QStringLiteral("TEXT")},
     };
     for (const auto& [column, type] : readerColumns) {
         if (!m_db.record(QStringLiteral("pdf_files")).contains(column)
             && !q.exec(QStringLiteral("ALTER TABLE pdf_files ADD COLUMN %1 %2").arg(column, type))) {
             qWarning() << "Could not add pdf_files." << column << q.lastError().text();
         }
+    }
+
+    // Page text for library search, by content so copies share one entry.
+    // FTS5 when this SQLite has it; a plain table searched with LIKE if not.
+    q.exec(QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS text_index (content_hash TEXT PRIMARY KEY, pages INTEGER NOT NULL, indexed_at TEXT)"));
+    m_fullText = q.exec(QStringLiteral(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS page_text USING fts5("
+        "content_hash UNINDEXED, page UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2')"));
+    if (m_fullText) {
+        QSqlQuery kind(m_db);
+        m_fullText = kind.exec(QStringLiteral("SELECT sql FROM sqlite_master WHERE name = 'page_text'"))
+                     && kind.next() && kind.value(0).toString().contains(QLatin1String("fts5"), Qt::CaseInsensitive);
+    } else {
+        qWarning() << "SQLite has no FTS5; library text search falls back to LIKE:" << q.lastError().text();
+        q.exec(QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS page_text (content_hash TEXT NOT NULL, page INTEGER NOT NULL, body TEXT)"));
+        q.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_page_text_hash ON page_text(content_hash)"));
     }
 
     if (m_db.tables().contains(QStringLiteral("pending_notes"))) {
@@ -926,6 +946,115 @@ QList<int> DatabaseManager::getFilesWithPendingNotes() const
     while (q.next())
         result << q.value(0).toInt();
     return result;
+}
+
+// ── Library text ──────────────────────────────────────────────────────────────
+
+QPair<QString, QString> DatabaseManager::textHash(const QString& path) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT text_hash, text_stamp FROM pdf_files WHERE path = ?"));
+    q.addBindValue(path);
+    if (q.exec() && q.next())
+        return {q.value(0).toString(), q.value(1).toString()};
+    return {};
+}
+
+bool DatabaseManager::setTextHash(const QString& path, const QString& hash, const QString& stamp)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("UPDATE pdf_files SET text_hash = ?, text_stamp = ? WHERE path = ?"));
+    q.addBindValue(hash);
+    q.addBindValue(stamp);
+    q.addBindValue(path);
+    return q.exec();
+}
+
+bool DatabaseManager::isTextIndexed(const QString& hash) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT 1 FROM text_index WHERE content_hash = ?"));
+    q.addBindValue(hash);
+    return q.exec() && q.next();
+}
+
+bool DatabaseManager::storePageText(const QString& hash, const QStringList& pages)
+{
+    m_db.transaction();
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("DELETE FROM page_text WHERE content_hash = ?"));
+    q.addBindValue(hash);
+    bool ok = q.exec();
+    q.prepare(QStringLiteral("INSERT INTO page_text (content_hash, page, body) VALUES (?, ?, ?)"));
+    for (int page = 0; ok && page < pages.size(); ++page) {
+        if (pages[page].trimmed().isEmpty())
+            continue;
+        q.addBindValue(hash);
+        q.addBindValue(page);
+        q.addBindValue(pages[page]);
+        ok = q.exec();
+    }
+    q.prepare(QStringLiteral(
+        "INSERT OR REPLACE INTO text_index (content_hash, pages, indexed_at) VALUES (?, ?, ?)"));
+    q.addBindValue(hash);
+    q.addBindValue(int(pages.size()));
+    q.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    ok = ok && q.exec();
+    if (!ok) {
+        qWarning() << "storePageText failed:" << q.lastError().text();
+        m_db.rollback();
+        return false;
+    }
+    return m_db.commit();
+}
+
+QStringList DatabaseManager::pathsMatchingText(const QString& query, int limit) const
+{
+    const QStringList words = query.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QStringList result;
+    if (words.isEmpty())
+        return result;
+
+    QSqlQuery q(m_db);
+    if (m_fullText) {
+        QStringList terms;
+        for (QString word : words)
+            terms << QStringLiteral("\"%1\"*").arg(word.replace(QLatin1Char('"'), QStringLiteral("\"\"")));
+        q.prepare(QStringLiteral(
+            "SELECT DISTINCT p.path FROM page_text JOIN pdf_files p ON p.text_hash = page_text.content_hash "
+            "WHERE page_text MATCH ? AND p.deleted_locally = 0 LIMIT ?"));
+        q.addBindValue(terms.join(QLatin1Char(' ')));
+    } else {
+        QStringList clauses;
+        for (int i = 0; i < words.size(); ++i)
+            clauses << QStringLiteral("t.body LIKE ? ESCAPE '\\'");
+        q.prepare(QStringLiteral(
+            "SELECT DISTINCT p.path FROM page_text t JOIN pdf_files p ON p.text_hash = t.content_hash "
+            "WHERE %1 AND p.deleted_locally = 0 LIMIT ?").arg(clauses.join(QStringLiteral(" AND "))));
+        for (QString word : words) {
+            word.replace(QLatin1Char('\\'), QStringLiteral("\\\\"))
+                .replace(QLatin1Char('%'), QStringLiteral("\\%"))
+                .replace(QLatin1Char('_'), QStringLiteral("\\_"));
+            q.addBindValue(QStringLiteral("%") + word + QStringLiteral("%"));
+        }
+    }
+    q.addBindValue(limit);
+    if (!q.exec()) {
+        qWarning() << "pathsMatchingText failed:" << q.lastError().text();
+        return result;
+    }
+    while (q.next())
+        result << q.value(0).toString();
+    return result;
+}
+
+void DatabaseManager::pruneText()
+{
+    QSqlQuery q(m_db);
+    const QString orphan = QStringLiteral(
+        "content_hash NOT IN (SELECT text_hash FROM pdf_files WHERE text_hash IS NOT NULL)");
+    q.exec(QStringLiteral("DELETE FROM page_text WHERE ") + orphan);
+    q.exec(QStringLiteral("DELETE FROM text_index WHERE ") + orphan);
 }
 
 // ── Annotations ───────────────────────────────────────────────────────────────

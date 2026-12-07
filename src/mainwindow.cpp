@@ -15,6 +15,7 @@
 #include "controllers/folderwatcher.h"
 #include "controllers/pdfcontroller.h"
 #include "controllers/tagcontroller.h"
+#include "controllers/textindexer.h"
 #include "database/databasemanager.h"
 
 // ── Backend
@@ -206,6 +207,24 @@ void MainWindow::initControllers() {
   m_watcher = new FolderWatcher(this);
   m_pdfCtrl = new PdfController(m_pdfModel, m_db, m_watcher, this);
   m_tagCtrl = new TagController(m_tagModel, m_pdfModel, m_db, this);
+
+  m_textIndexer = new TextIndexer(m_db, m_pdfModel, this);
+  connect(m_pdfModel, &QAbstractItemModel::modelReset, m_textIndexer,
+          &TextIndexer::schedule);
+  connect(m_pdfModel, &QAbstractItemModel::rowsInserted, m_textIndexer,
+          &TextIndexer::schedule);
+  connect(m_pdfModel, &PdfModel::fileUpdated, m_textIndexer,
+          &TextIndexer::schedule);
+  m_textIndexer->schedule();
+
+  m_textSearchDelay = new QTimer(this);
+  m_textSearchDelay->setSingleShot(true);
+  m_textSearchDelay->setInterval(250);
+  connect(m_textSearchDelay, &QTimer::timeout, this, &MainWindow::runTextSearch);
+  connect(m_textIndexer, &TextIndexer::indexed, this, [this]() {
+    if (!m_proxy->searchText().isEmpty() && !m_textSearchDelay->isActive())
+      m_textSearchDelay->start(1500);
+  });
 }
 
 void MainWindow::initViews() {
@@ -245,7 +264,7 @@ void MainWindow::initToolBar() {
 
   // ── Search ────────────────────────────────────────────────────────────────
   m_searchEdit = new QLineEdit(this);
-  m_searchEdit->setPlaceholderText(QStringLiteral("Search by name or tag…"));
+  m_searchEdit->setPlaceholderText(QStringLiteral("Search names, tags and text…"));
   m_searchEdit->setClearButtonEnabled(true);
   m_searchEdit->setMinimumWidth(260);
   m_searchEdit->setMaximumWidth(400);
@@ -1033,7 +1052,9 @@ void MainWindow::onFileActivated(const QString &filePath) {
               m_api->setViewing(target.groupId, target.remoteFileId);
             });
   }
-  m_reader->open(filePath);
+  ReaderPane *pane = m_reader->open(filePath);
+  if (m_proxy->matchedOnlyByText(filePath))
+    pane->search(m_proxy->searchText());
   m_reader->show();
   m_reader->raise();
   m_reader->activateWindow();
@@ -4033,6 +4054,16 @@ void MainWindow::uploadNext(int groupId, QList<ApiFile> pending, int uploaded,
 
 void MainWindow::onSearchTextChanged(const QString &text) {
   m_proxy->setSearchText(text);
+  m_textSearchDelay->start(250);
+  updateStatusBar();
+}
+
+void MainWindow::runTextSearch() {
+  const QString text = m_proxy->searchText();
+  // A word or two of text is worth a look; one or two letters match everything.
+  const QStringList paths =
+      text.size() >= 3 ? m_db->pathsMatchingText(text) : QStringList{};
+  m_proxy->setTextMatches(QSet<QString>(paths.cbegin(), paths.cend()));
   updateStatusBar();
 }
 

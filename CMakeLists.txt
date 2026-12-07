@@ -36,6 +36,7 @@ set(SOURCES
     src/controllers/folderwatcher.cpp
     src/controllers/pdfcontroller.cpp
     src/controllers/tagcontroller.cpp
+    src/controllers/textindexer.cpp
 
     src/views/folderpanel.cpp
     src/views/listview.cpp
@@ -77,6 +78,7 @@ set(HEADERS
     src/controllers/folderwatcher.h
     src/controllers/pdfcontroller.h
     src/controllers/tagcontroller.h
+    src/controllers/textindexer.h
     src/views/folderpanel.h
     src/views/listview.h
     src/views/gridview.h

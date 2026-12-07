@@ -129,6 +129,23 @@ int main(int argc, char** argv)
     db.removeAnnotation(QStringLiteral("local-1"));
     check(db.annotationsForFile(uuid).isEmpty(), "removing a thread takes its replies");
 
+    // ── Library text ─────────────────────────────────────────────────────────
+    check(db.hasFullTextIndex(), "SQLite has FTS5");
+    db.storePageText(QStringLiteral("h1"), {QStringLiteral("Sparse attention for long documents"),
+                                            QStringLiteral("We evaluate on arXiv papers. Résumé of results.")});
+    db.setTextHash(path, QStringLiteral("h1"), QStringLiteral("10:1"));
+    check(db.isTextIndexed(QStringLiteral("h1")), "a file's text is indexed by content");
+    check(db.textHash(path).second == QStringLiteral("10:1"), "with the stamp it was read at");
+    check(db.pathsMatchingText(QStringLiteral("sparse attention")) == QStringList{path}, "words on a page find the file");
+    check(db.pathsMatchingText(QStringLiteral("atten")) == QStringList{path}, "a word prefix finds it");
+    check(db.pathsMatchingText(QStringLiteral("resume")) == QStringList{path}, "accents do not matter");
+    check(db.pathsMatchingText(QStringLiteral("sparse arxiv")).isEmpty(), "words must share a page");
+    check(db.pathsMatchingText(QStringLiteral("\"unbalanced")).isEmpty(), "a stray quote is harmless");
+    db.storePageText(QStringLiteral("orphan"), {QStringLiteral("nothing points here")});
+    db.pruneText();
+    check(!db.isTextIndexed(QStringLiteral("orphan")) && db.isTextIndexed(QStringLiteral("h1")),
+          "text no file points at is dropped");
+
     // ── A file deleted from disk still forgets its identity ──────────────────
     db.deleteFile(path);
     check(db.fileUuid(path).isEmpty(), "a deleted file forgets its identity");
