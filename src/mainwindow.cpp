@@ -28,6 +28,8 @@
 #include "views/joingroupdialog.h"
 #include "views/listview.h"
 #include "views/readerstyle.h"
+#include "views/annotationlayer.h"
+#include "views/readerpane.h"
 #include "views/readerwindow.h"
 #include "views/logindialog.h"
 #include "views/recentview.h"
@@ -1016,8 +1018,21 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
 }
 
 void MainWindow::onFileActivated(const QString &filePath) {
-  if (!m_reader)
+  if (!m_reader) {
     m_reader = new ReaderWindow(m_db, this);
+    connect(m_reader, &ReaderWindow::paneOpened, this, [this](ReaderPane *pane) {
+      const QString uuid = m_db->ensureFileUuid(pane->filePath());
+      if (!uuid.isEmpty())
+        new AnnotationLayer(pane, m_store, m_api, uuid);
+    });
+    connect(m_reader, &ReaderWindow::currentPaneChanged, this,
+            [this](ReaderPane *pane) {
+              const AnnotationStore::Target target =
+                  pane ? m_store->targetFor(m_db->fileUuid(pane->filePath()))
+                       : AnnotationStore::Target{};
+              m_api->setViewing(target.groupId, target.remoteFileId);
+            });
+  }
   m_reader->open(filePath);
   m_reader->show();
   m_reader->raise();

@@ -1,0 +1,254 @@
+#include "annotationlayer.h"
+
+#include "api/apiclient.h"
+#include "controllers/annotationstore.h"
+#include "views/readerpane.h"
+#include "views/readerstyle.h"
+#include "views/threadpanel.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPdfDocument>
+#include <QPdfSelection>
+#include <QRegularExpression>
+#include <QSet>
+#include <QShortcut>
+
+AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiClient* api, const QString& fileUuid)
+    : QObject(pane)
+    , m_pane(pane)
+    , m_store(store)
+    , m_api(api)
+    , m_uuid(fileUuid)
+    , m_panel(new ThreadPanel(store))
+    , m_avatars(new QWidget)
+{
+    PageView* view = pane->view();
+    pane->addDrawerTab(m_panel, tr("Threads"));
+
+    auto* avatarLayout = new QHBoxLayout(m_avatars);
+    avatarLayout->setContentsMargins(0, 0, 6, 0);
+    avatarLayout->setSpacing(3);
+    m_avatars->hide();
+    pane->stripExtras()->addWidget(m_avatars);
+
+    pane->addPopoverAction(ReaderPane::HighlightSlot, tr("Highlight"), [this, view] {
+        Annotation mark;
+        mark.kind = QStringLiteral("highlight");
+        mark.page = view->selectionPage();
+        mark.geometry = view->selectionShapes();
+        mark.quote = view->selectedText();
+        view->clearSelection();
+        add(mark);
+    });
+    pane->addPopoverAction(ReaderPane::CommentSlot, tr("Comment"), [this] { commentOnSelection(); });
+
+    connect(view, &PageView::markRequested, this,
+            [this](PageView::Tool tool, int page, const QList<QPolygonF>& shapes, const QString& quote) {
+                Annotation mark;
+                mark.kind = tool == PageView::Tool::Underline ? QStringLiteral("underline")
+                            : tool == PageView::Tool::Pen     ? QStringLiteral("ink")
+                                                              : QStringLiteral("highlight");
+                mark.page = page;
+                mark.geometry = shapes;
+                mark.quote = quote;
+                add(mark);
+            });
+    connect(view, &PageView::notePlaced, this, [this](int page, QPointF position) {
+        m_panel->openComposer({page, QStringLiteral("note"), {QPolygonF{position}}, {}});
+        m_pane->showDrawerTab(m_panel);
+    });
+    connect(view, &PageView::markActivated, this, [this](const QString& id) { activate(id, false); });
+    connect(m_panel, &ThreadPanel::threadActivated, this, [view](const QString& id) {
+        view->setFocusedMark(id);
+        view->revealMark(id);
+    });
+    connect(m_panel, &ThreadPanel::composed, this, [this](const ThreadPanel::Anchor& anchor, const QString& body) {
+        Annotation note;
+        note.kind = anchor.kind;
+        note.page = anchor.page;
+        note.geometry = anchor.shapes;
+        note.quote = anchor.quote;
+        note.body = body;
+        add(note);
+    });
+    connect(m_panel, &ThreadPanel::replied, this, [this](const QString& rootId, const QString& body) {
+        Annotation reply;
+        reply.parentClientId = rootId;
+        reply.parentServerId = m_store->get(rootId).serverId;
+        reply.body = body;
+        add(reply);
+    });
+    connect(m_panel, &ThreadPanel::filtersChanged, this, &AnnotationLayer::refresh);
+    connect(store, &AnnotationStore::changed, this, [this](const QString& uuid) {
+        if (uuid == m_uuid)
+            refresh();
+    });
+    connect(api, &ApiClient::presenceChanged, this, &AnnotationLayer::showViewers);
+    connect(api, &ApiClient::authenticatedChanged, this, &AnnotationLayer::refresh);
+
+    const auto bind = [this](const QKeySequence& keys, auto&& fn) {
+        auto* shortcut = new QShortcut(keys, m_pane);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, fn);
+    };
+    bind(QKeySequence(Qt::Key_J), [this] { step(1); });
+    bind(QKeySequence(Qt::Key_K), [this] { step(-1); });
+    bind(QKeySequence(Qt::Key_C), [this] { commentOnSelection(); });
+
+    refresh();
+    m_store->sync(m_uuid);
+}
+
+void AnnotationLayer::add(Annotation annotation)
+{
+    annotation.fileUuid = m_uuid;
+    const QString id = m_store->create(annotation);
+    if (!id.isEmpty() && !annotation.isReply() && !annotation.body.isEmpty())
+        activate(id, false);
+}
+
+void AnnotationLayer::refresh()
+{
+    const QList<Annotation> rows = m_store->forFile(m_uuid);
+    m_panel->setRows(rows);
+
+    QSet<QString> discussed;
+    for (const Annotation& a : rows) {
+        if (a.isReply())
+            discussed.insert(a.parentClientId);
+    }
+    QList<PageMark> marks;
+    for (const Annotation& a : rows) {
+        if (a.isReply() || !a.isAnchored() || !m_panel->passes(a))
+            continue;
+        PageMark mark;
+        mark.id = a.clientId;
+        mark.page = a.page;
+        mark.kind = a.kind;
+        mark.shapes = a.geometry;
+        if (!a.anchorCurrent) {
+            const Placement moved = relocate(a);
+            if (!moved)
+                continue;
+            mark.page = moved->first;
+            mark.shapes = moved->second;
+        }
+        mark.color = a.color.isEmpty() ? ReaderStyle::authorColor(a.authorId) : QColor(a.color);
+        mark.mine = m_store->canEdit(a);
+        mark.hasThread = !a.body.isEmpty() || discussed.contains(a.clientId);
+        marks << mark;
+    }
+    m_pane->view()->setOwnColor(ReaderStyle::authorColor(m_store->currentUserId()));
+    m_pane->view()->setMarks(marks);
+}
+
+void AnnotationLayer::activate(const QString& id, bool reveal)
+{
+    m_panel->focusThread(id);
+    m_pane->showDrawerTab(m_panel);
+    m_pane->view()->setFocusedMark(id);
+    if (reveal)
+        m_pane->view()->revealMark(id);
+}
+
+void AnnotationLayer::step(int delta)
+{
+    const QStringList order = m_panel->threadOrder();
+    if (order.isEmpty())
+        return;
+    int index = order.indexOf(m_panel->focusedThread());
+    if (index < 0)
+        index = delta > 0 ? 0 : int(order.size()) - 1;
+    else
+        index = (index + delta + int(order.size())) % int(order.size());
+    activate(order[index], true);
+}
+
+void AnnotationLayer::commentOnSelection()
+{
+    PageView* view = m_pane->view();
+    if (view->selectedText().trimmed().isEmpty())
+        return;
+    m_panel->openComposer({view->selectionPage(), QStringLiteral("highlight"), view->selectionShapes(),
+                           view->selectedText()});
+    view->clearSelection();
+    m_pane->showDrawerTab(m_panel);
+}
+
+void AnnotationLayer::showViewers(int groupId, int fileId, const QList<ApiViewer>& viewers)
+{
+    const AnnotationStore::Target target = m_store->targetFor(m_uuid);
+    if (!target.isValid() || groupId != target.groupId || fileId != target.remoteFileId)
+        return;
+
+    qDeleteAll(m_avatars->findChildren<QLabel*>(Qt::FindDirectChildrenOnly));
+    const int me = m_store->currentUserId();
+    QStringList names;
+    for (const ApiViewer& viewer : viewers) {
+        if (viewer.userId == me || viewer.userId < 0)
+            continue;
+        names << viewer.name;
+        if (names.size() > 4)
+            continue;
+        auto* avatar = new QLabel(viewer.name.left(1).toUpper(), m_avatars);
+        avatar->setObjectName(QStringLiteral("readerAvatar"));
+        avatar->setFixedSize(20, 20);
+        avatar->setAlignment(Qt::AlignCenter);
+        avatar->setStyleSheet(
+            QStringLiteral("background: %1;").arg(ReaderStyle::authorColor(viewer.userId).name()));
+        avatar->setToolTip(tr("%1 is reading this").arg(viewer.name));
+        m_avatars->layout()->addWidget(avatar);
+    }
+    if (names.size() > 4) {
+        auto* more = new QLabel(QStringLiteral("+%1").arg(names.size() - 4), m_avatars);
+        more->setObjectName(QStringLiteral("readerPageLabel"));
+        more->setToolTip(names.mid(4).join(QStringLiteral(", ")));
+        m_avatars->layout()->addWidget(more);
+    }
+    m_avatars->setVisible(!names.isEmpty());
+}
+
+AnnotationLayer::Placement AnnotationLayer::relocate(const Annotation& stale)
+{
+    if (const auto it = m_relocated.constFind(stale.clientId); it != m_relocated.cend())
+        return *it;
+
+    QPdfDocument* doc = m_pane->document();
+    const QStringList words = stale.quote.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts).mid(0, 60);
+    if (!doc || doc->status() != QPdfDocument::Status::Ready)
+        return {};
+
+    Placement found;
+    if (!words.isEmpty()) {
+        QStringList escaped;
+        for (const QString& word : words)
+            escaped << QRegularExpression::escape(word);
+        const QRegularExpression pattern(escaped.join(QStringLiteral("\\s*")));
+        QList<int> pages{stale.page};
+        for (int d = 1; d <= 2; ++d)
+            pages << stale.page - d << stale.page + d;
+        for (const int page : std::as_const(pages)) {
+            if (page < 0 || page >= doc->pageCount())
+                continue;
+            const QRegularExpressionMatch match = pattern.match(doc->getAllText(page).text());
+            if (!match.hasMatch())
+                continue;
+            const QSizeF size = doc->pagePointSize(page);
+            QList<QPolygonF> shapes;
+            for (const QPolygonF& polygon :
+                 doc->getSelectionAtIndex(page, int(match.capturedStart()), int(match.capturedLength())).bounds()) {
+                QPolygonF fraction;
+                for (const QPointF& point : polygon)
+                    fraction << QPointF(point.x() / size.width(), point.y() / size.height());
+                shapes << fraction;
+            }
+            if (!shapes.isEmpty()) {
+                found = qMakePair(page, shapes);
+                break;
+            }
+        }
+    }
+    m_relocated.insert(stale.clientId, found);
+    return found;
+}

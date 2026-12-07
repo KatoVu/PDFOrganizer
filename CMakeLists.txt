@@ -45,10 +45,12 @@ set(SOURCES
     src/views/settingsdialog.cpp
     src/views/logindialog.cpp
     src/views/joingroupdialog.cpp
+    src/views/annotationlayer.cpp
     src/views/pageview.cpp
     src/views/readerpane.cpp
     src/views/readerstyle.cpp
     src/views/readerwindow.cpp
+    src/views/threadpanel.cpp
 
     src/delegates/listdelegate.cpp
     src/delegates/griddelegate.cpp
@@ -83,10 +85,12 @@ set(HEADERS
     src/views/settingsdialog.h
     src/views/logindialog.h
     src/views/joingroupdialog.h
+    src/views/annotationlayer.h
     src/views/pageview.h
     src/views/readerpane.h
     src/views/readerstyle.h
     src/views/readerwindow.h
+    src/views/threadpanel.h
     src/delegates/listdelegate.h
     src/delegates/griddelegate.h
     src/delegates/syncbadge.h
