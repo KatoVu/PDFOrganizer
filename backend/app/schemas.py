@@ -387,3 +387,34 @@ class ReferencesOut(BaseModel):
     format: Literal["bibtex", "ris"]
     text: str
     count: int
+
+
+# ── Citation graph ────────────────────────────────────────────────────────────
+
+
+class GraphNode(BaseModel):
+    id: str
+    doi: str | None = None
+    title: str
+    year: int | None = None
+    first_author: str | None = None
+    cited_by_count: int | None = None
+    # The group's listing of this paper, when the group has it.
+    file_id: int | None = None
+
+
+class GraphOut(BaseModel):
+    paper: GraphNode
+    references: list[GraphNode]
+    cited_by: list[GraphNode]
+
+
+class MissingNode(GraphNode):
+    cited_by_group: int
+
+
+class MissingOut(BaseModel):
+    papers: list[MissingNode]
+    # How many of the group's papers have their references loaded.
+    papers_considered: int
+    papers_total: int

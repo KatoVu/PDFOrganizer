@@ -42,7 +42,7 @@ def http_client() -> httpx.Client:
     )
 
 
-def _get_json(http: httpx.Client, url: str, **kw) -> dict | None:
+def get_json(http: httpx.Client, url: str, **kw) -> dict | None:
     try:
         response = http.get(url, **kw)
     except httpx.HTTPError as exc:
@@ -64,25 +64,29 @@ def _abstract(inverted: dict | None) -> str | None:
     return " ".join(word for _, word in sorted(words)) or None
 
 
-def _bare_doi(value: str | None) -> str | None:
+def bare_doi(value: str | None) -> str | None:
     if not value:
         return None
     return re.sub(r"^https?://(dx\.)?doi\.org/", "", value, flags=re.IGNORECASE)
+
+
+def author_names(work: dict) -> list[str]:
+    return [
+        (a.get("author") or {}).get("display_name", "")
+        for a in work.get("authorships") or []
+        if (a.get("author") or {}).get("display_name")
+    ]
 
 
 def from_openalex(work: dict) -> dict:
     source = ((work.get("primary_location") or {}).get("source") or {}).get("display_name")
     return {
         "title": work.get("title") or work.get("display_name") or "",
-        "authors": [
-            (a.get("author") or {}).get("display_name", "")
-            for a in work.get("authorships") or []
-            if (a.get("author") or {}).get("display_name")
-        ],
+        "authors": author_names(work),
         "year": work.get("publication_year"),
         "venue": source,
         "abstract": _abstract(work.get("abstract_inverted_index")),
-        "doi": _bare_doi(work.get("doi")),
+        "doi": bare_doi(work.get("doi")),
         "url": (work.get("primary_location") or {}).get("landing_page_url") or work.get("doi"),
         "work_type": work.get("type"),
         "openalex_id": (work.get("id") or "").rsplit("/", 1)[-1] or None,
@@ -115,11 +119,11 @@ def lookup(body: PaperResolve) -> dict | None:
     doi = body.doi or (f"10.48550/arXiv.{body.arxiv_id}" if body.arxiv_id else None)
     with http_client() as http:
         if doi:
-            work = _get_json(http, f"{OPENALEX}/works/doi:{doi}", params=params)
+            work = get_json(http, f"{OPENALEX}/works/doi:{doi}", params=params)
             if work:
                 return from_openalex(work)
         elif body.title:
-            found = _get_json(
+            found = get_json(
                 http, f"{OPENALEX}/works", params={**params, "search": body.title, "per-page": 1}
             )
             results = (found or {}).get("results") or []
@@ -133,11 +137,11 @@ def lookup(body: PaperResolve) -> dict | None:
         )
         if body.doi or body.arxiv_id:
             key = f"DOI:{body.doi}" if body.doi else f"arXiv:{body.arxiv_id}"
-            paper = _get_json(
+            paper = get_json(
                 http, f"{SEMANTIC_SCHOLAR}/paper/{key}", params={"fields": S2_FIELDS}, headers=headers
             )
         else:
-            found = _get_json(
+            found = get_json(
                 http,
                 f"{SEMANTIC_SCHOLAR}/paper/search",
                 params={"query": body.title, "limit": 1, "fields": S2_FIELDS},

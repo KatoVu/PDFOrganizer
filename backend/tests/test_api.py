@@ -1493,3 +1493,112 @@ def test_references_export_as_bibtex_and_ris(alice, scholarly):
     ).json()
     assert one["count"] == 1
     assert alice.get(f"/groups/{group_id}/references", params={"format": "csv"}).status_code == 422
+
+
+# ── Citation graph ────────────────────────────────────────────────────────────
+
+
+def oa_work(work_id: str, title: str, year: int, cited: int, refs=(), doi=None) -> dict:
+    return {
+        "id": f"https://openalex.org/{work_id}",
+        "doi": f"https://doi.org/{doi}" if doi else None,
+        "title": title,
+        "publication_year": year,
+        "cited_by_count": cited,
+        "authorships": [{"author": {"display_name": f"Author {work_id}"}}],
+        "referenced_works": [f"https://openalex.org/{r}" for r in refs],
+    }
+
+
+@pytest.fixture
+def openalex(monkeypatch):
+    """A tiny OpenAlex: W1 and W2 are in the group, both cite W9; W5 cites W1."""
+    works = {
+        "W1": oa_work("W1", "Paper One", 2019, 50, refs=["W9", "W8", "W2"], doi="10.1000/one"),
+        "W2": oa_work("W2", "Paper Two", 2018, 80, refs=["W9", "W7"], doi="10.1000/two"),
+        "W5": oa_work("W5", "A Follow-up", 2022, 3, refs=["W1"]),
+        "W7": oa_work("W7", "Only Two Cites This", 2010, 10),
+        "W8": oa_work("W8", "Only One Cites This", 2011, 12),
+        "W9": oa_work("W9", "The Classic", 2005, 9000),
+    }
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path, params = request.url.path, request.url.params
+        asked.append(path)
+        if path.startswith("/works/doi:"):
+            doi = path.removeprefix("/works/doi:").lower()
+            match = [w for w in works.values() if (w["doi"] or "").lower().endswith(doi)]
+            return httpx.Response(200, json=match[0]) if match else httpx.Response(404, json={})
+        if path.startswith("/works/W"):
+            work = works.get(path.removeprefix("/works/"))
+            return httpx.Response(200, json=work) if work else httpx.Response(404, json={})
+        if path == "/works":
+            kind, _, value = params["filter"].partition(":")
+            if kind == "openalex":
+                found = [works[w] for w in value.split("|") if w in works]
+            else:
+                found = [
+                    w for w in works.values()
+                    if f"https://openalex.org/{value}" in w["referenced_works"]
+                ]
+            return httpx.Response(200, json={"results": found})
+        return httpx.Response(404, json={})
+
+    monkeypatch.setattr(papers_router, "transport", httpx.MockTransport(handle))
+    return asked
+
+
+def listed_paper(client, group_id: int, content: bytes, doi: str) -> int:
+    file = register_file(client, group_id, hashlib.sha256(content).hexdigest(), f"{doi}.pdf")
+    found = client.post(f"/groups/{group_id}/files/{file['id']}/paper/resolve", json={"doi": doi})
+    assert found.status_code == 200, found.text
+    return file["id"]
+
+
+def test_a_papers_graph_shows_its_references_and_citers(alice, bob, carol, openalex):
+    group_id = shared_group(alice, bob)
+    one = listed_paper(alice, group_id, b"one", "10.1000/one")
+    two = listed_paper(alice, group_id, b"two", "10.1000/two")
+
+    graph = bob.get(f"/groups/{group_id}/files/{one}/graph")
+    assert graph.status_code == 200, graph.text
+    body = graph.json()
+    assert body["paper"]["id"] == "W1" and body["paper"]["file_id"] == one
+    assert [n["id"] for n in body["references"]] == ["W9", "W2", "W8"]
+    assert {n["id"]: n["file_id"] for n in body["references"]}["W2"] == two
+    assert [n["id"] for n in body["cited_by"]] == ["W5"]
+    assert body["references"][0]["first_author"] == "Author W9"
+
+    asked = len(openalex)
+    assert bob.get(f"/groups/{group_id}/files/{one}/graph").status_code == 200
+    assert len(openalex) == asked, "a fresh graph is served from the cache"
+    assert carol.get(f"/groups/{group_id}/files/{one}/graph").status_code in (403, 404)
+
+
+def test_the_graph_needs_an_identifier(alice, openalex):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    unknown = alice.get(f"/groups/{group_id}/files/{file['id']}/graph")
+    assert unknown.status_code == 404 and unknown.json()["code"] == "paper_unknown"
+
+    alice.put(f"/groups/{group_id}/files/{file['id']}/paper", json={"title": "No Such Paper", "doi": "10.1000/none"})
+    missing = alice.get(f"/groups/{group_id}/files/{file['id']}/graph")
+    assert missing.status_code == 404 and missing.json()["code"] == "paper_not_found"
+
+
+def test_papers_the_group_keeps_citing_but_does_not_have(alice, openalex):
+    group_id = shared_group(alice)
+    one = listed_paper(alice, group_id, b"one", "10.1000/one")
+    two = listed_paper(alice, group_id, b"two", "10.1000/two")
+    listed_paper(alice, group_id, b"classic-free", "10.1000/one")
+
+    before = alice.get(f"/groups/{group_id}/missing").json()
+    assert before == {"papers": [], "papers_considered": 0, "papers_total": 3}
+
+    alice.get(f"/groups/{group_id}/files/{one}/graph")
+    alice.get(f"/groups/{group_id}/files/{two}/graph")
+    after = alice.get(f"/groups/{group_id}/missing").json()
+    assert after["papers_considered"] == 2
+    assert [(p["id"], p["cited_by_group"]) for p in after["papers"]] == [("W9", 2)]
+    assert after["papers"][0]["file_id"] is None

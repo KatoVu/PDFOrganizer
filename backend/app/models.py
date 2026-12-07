@@ -431,3 +431,35 @@ class PaperMeta(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class Work(Base):
+    """A paper in the citation graph, as OpenAlex (or Semantic Scholar) knows it.
+
+    Shared by every group: it holds only public bibliographic facts. ``id`` is
+    the OpenAlex id ("W2626778328") or "s2:" plus a Semantic Scholar id.
+    """
+
+    __tablename__ = "works"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_author: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cited_by_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set once this work's references and citing works were fetched.
+    links_fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WorkRef(Base):
+    __tablename__ = "work_refs"
+
+    citing_id: Mapped[str] = mapped_column(
+        ForeignKey("works.id", ondelete="CASCADE"), primary_key=True
+    )
+    cited_id: Mapped[str] = mapped_column(
+        ForeignKey("works.id", ondelete="CASCADE"), primary_key=True, index=True
+    )

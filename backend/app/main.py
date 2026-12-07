@@ -21,7 +21,7 @@ from .errors import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
-from .routers import ai, auth, files, groups, notes, papers, tags, ws
+from .routers import ai, auth, files, graph, groups, notes, papers, tags, ws
 
 logging.basicConfig(level=logging.INFO)
 
@@ -111,6 +111,7 @@ app.include_router(notes.router)
 app.include_router(ws.router)
 app.include_router(ai.router)
 app.include_router(papers.router)
+app.include_router(graph.router)
 
 
 @app.get("/health", tags=["meta"])
