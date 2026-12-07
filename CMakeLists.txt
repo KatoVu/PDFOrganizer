@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
-project(PDFOrganizer VERSION 1.0.0 LANGUAGES CXX)
+project(PDFOrganizer VERSION 1.2.1 LANGUAGES CXX)
+
+# The release workflow passes the tag's version; the updater compares it with GitHub's latest.
+set(PDFORG_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string compiled into the app")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +55,7 @@ set(SOURCES
     src/utils/pdfopener.cpp
     src/utils/thumbnailgenerator.cpp
     src/utils/searchfilterproxy.cpp
+    src/utils/updater.cpp
 
     resources/resources.qrc
 )
@@ -82,6 +86,7 @@ set(HEADERS
     src/utils/pdfopener.h
     src/utils/thumbnailgenerator.h
     src/utils/searchfilterproxy.h
+    src/utils/updater.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────
@@ -144,6 +149,7 @@ endif()
 add_executable(PDFOrganizer ${SOURCES} ${HEADERS})
 
 target_include_directories(PDFOrganizer PRIVATE src)
+target_compile_definitions(PDFOrganizer PRIVATE PDFORG_VERSION="${PDFORG_VERSION}")
 
 target_link_libraries(PDFOrganizer PRIVATE
     Qt6::Core
@@ -206,6 +212,23 @@ if(BUILD_DB_TEST)
     )
     target_include_directories(database_test PRIVATE src)
     target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)
+endif()
+
+# ── Updater test ──────────────────────────────────────────────────────────────
+# Checks the updater end to end against a local HTTP server and a fake install,
+# using this platform's install step:
+#   cmake -S . -B build -DBUILD_UPDATER_TEST=ON
+#   cmake --build build --target updater_test && ./build/updater_test
+option(BUILD_UPDATER_TEST "Build the Updater test" OFF)
+
+if(BUILD_UPDATER_TEST)
+    add_executable(updater_test
+        tests/updater_test.cpp
+        src/utils/updater.cpp
+        src/utils/updater.h
+    )
+    target_include_directories(updater_test PRIVATE src)
+    target_link_libraries(updater_test PRIVATE Qt6::Core Qt6::Network)
 endif()
 
 # ── Install ───────────────────────────────────────────────────────────────────
