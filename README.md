@@ -6,7 +6,7 @@
 
 ### Your team's papers, in one place — tagged, discussed, and always in sync.
 
-[![Qt 6](https://img.shields.io/badge/Qt-6.2%2B-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
+[![Qt 6](https://img.shields.io/badge/Qt-6.8%2B-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://isocpp.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
@@ -31,10 +31,25 @@
   such as `PDFORG-S5G2-QFR2-45PR`.
 - Tags are shared with the group and show up as filter chips in the sidebar.
   If two people add or remove the same tag at once, nothing conflicts.
-- Notes are attached to a file. Anyone in the group can read them, but only the
-  author can edit or delete one.
-- Live search across file names and tags. There is a sortable list view and a
-  grid view with page thumbnails.
+- PDFs open in the app's own reader: tabs per paper, outline and page
+  thumbnails, search, focus mode, and the last page and zoom remembered.
+- Highlight, underline, draw, or pin a note anywhere on a page. Comments become
+  threads with replies, resolve and reopen, and filters by person. The group
+  sees them, and only the author can edit or delete one. Your own marks are
+  filled; other people's stay as thin underlines until you open them.
+- The reader shows who else in the group has the same paper open.
+- Explain (in the selection popover) and the Ask drawer answer questions about
+  the paper through the server's Gemini key. One summary is written for the
+  whole group; your questions stay on your machine.
+- The Paper drawer looks the paper up on OpenAlex (Semantic Scholar as
+  fallback) by the DOI or arXiv id it prints. Cite copies a passage with an
+  author-year citation, and File > Export References saves a group's papers
+  as BibTeX or RIS.
+- The Graph drawer plots what a paper cites and what cites it, marks the
+  papers your group already has, and lists the works your group keeps citing
+  but hasn't added.
+- Live search across file names, tags and the text of every paper. There is a
+  sortable list view and a grid view with page thumbnails.
 - Uploads run in the background with a progress bar. Tags and notes written
   while offline are queued and sent with the next sync.
 - Each file has a status dot: green if the group has it, amber if it only
@@ -43,8 +58,10 @@
   show up without a refresh.
 - Dark theme, saved window layout, and a list of recently opened files.
 
-All local features (folders, tags, notes, thumbnails, search) work without an
-account. You only need to sign in to share.
+All local features (folders, tags, reading, marks, thumbnails, search) work
+without an account. You only need to sign in to share; marks made while signed
+out are shared when their folder joins a group. AI help, paper details and the
+graph need a group, because they go through the server.
 
 ## Installation
 
@@ -67,8 +84,7 @@ Requirements:
 |---|---|---|
 | CMake | 3.21 | |
 | C++ compiler | GCC 10 / Clang 12 / MSVC 2019 | C++17 |
-| Qt | 6.2 | Core, Widgets, Sql, Concurrent, Network, WebSockets |
-| Qt PDF | 6.4 (optional) | Real page thumbnails instead of placeholders |
+| Qt | 6.8 | Core, Widgets, Sql, Concurrent, Network, WebSockets, Pdf |
 | Python | 3.11 | Backend only |
 | PostgreSQL | 14 | Backend only |
 
@@ -114,6 +130,19 @@ uvicorn app.main:app --port 8000
 Then start the client, sign in, and enter the server address in the sign-in
 dialog. It can be changed later under Settings > Account.
 
+Optional settings in `.env`:
+
+| Variable | What it turns on |
+|---|---|
+| `PDFORG_GEMINI_API_KEY` | Explain, Ask and the group summary. Without it the reader says AI help is off. |
+| `PDFORG_GEMINI_MODEL` | The Gemini model to use (default `gemini-3.8-flash`). |
+| `PDFORG_AI_REQUESTS_PER_HOUR` | AI requests per person per hour (default 60). |
+| `PDFORG_OPENALEX_MAILTO` | A contact address sent to OpenAlex, which gets faster, more reliable answers. |
+| `PDFORG_SEMANTIC_SCHOLAR_API_KEY` | A higher rate limit for the Semantic Scholar fallback. |
+
+The paper's text is sent to Google's Gemini API when someone uses AI help.
+Lookups send only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -123,14 +152,28 @@ dialog. It can be changed later under Settings > Account.
 | `Enter` or double-click | Open the selected PDF |
 | `Ctrl+Q` | Quit |
 
+In the reader:
+
+| Shortcut | Action |
+|---|---|
+| `V` `H` `U` `N` `P` | Select, highlight, underline, note, pen |
+| `C` | Comment on the selected text |
+| `J` / `K` | Next / previous thread |
+| `/` or `Ctrl+F` | Search the paper |
+| `[` / `]` | Outline drawer / Threads, Ask, Paper and Graph drawer |
+| `F` | Focus mode |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / fit width |
+
 ## Architecture
 
 ```
 Qt desktop client                     FastAPI backend
 - scans local folders    HTTPS/JWT    - Postgres (files, tags, notes,
-- renders thumbnails     -------->      groups, members)
-- local SQLite cache     websocket    - Backblaze B2 uploads
-                                      - permission checks
+- renders thumbnails     -------->      marks, groups, members)
+- PDF reader             websocket    - Backblaze B2 uploads
+- local SQLite cache,                 - permission checks
+  full-text index                     - Gemini, OpenAlex, Semantic
+                                        Scholar calls
 ```
 
 The client doesn't hold any shared credentials. It only knows the server
@@ -215,8 +258,12 @@ The client follows MVC with separate controllers:
 MainWindow          assembles everything; wires signals & slots
    │
    ├── views/       FolderPanel · ListView · GridView · RecentView · dialogs
+   │                  ReaderWindow · ReaderPane · PageView, and the drawers:
+   │                  ThreadPanel · AskPanel · PaperPanel · GraphPanel
    │                  emit signals upward, never touch the database
    ├── controllers/ PdfController · TagController · FolderWatcher
+   │                  AnnotationStore (marks and threads, local first)
+   │                  TextIndexer (full-text search index)
    │                  coordinate models, database and services
    ├── models/      PdfModel · TagModel · FolderModel · SearchFilterProxy
    │                  own in-memory data, view-agnostic
@@ -233,8 +280,14 @@ Folder scanning and thumbnail rendering run through `QtConcurrent::run` and
 return results on the main thread. Backend calls are all asynchronous.
 
 The local SQLite database stores per-machine data (watched folders, scan
-results, thumbnails, preferences) along with caches for file hashes, the backend
-ids they map to, and each directory's group.
+results, thumbnails, preferences, reading positions) along with caches for file
+hashes, the backend ids they map to, and each directory's group. It also holds
+marks and threads until the server has them, an FTS5 index of every paper's
+text, the last paper details fetched, and your private AI conversations.
+
+Marks sync local-first: each carries a client id so a retried upload never
+duplicates, and the client asks only for what changed since the last revision
+it saw, including deletions.
 
 ### API smoke test
 
