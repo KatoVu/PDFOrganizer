@@ -225,6 +225,17 @@ bool DatabaseManager::createSchema()
         }
     }
 
+    const QList<QPair<QString, QString>> readerColumns = {
+        {QStringLiteral("last_page"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+        {QStringLiteral("zoom"),      QStringLiteral("REAL NOT NULL DEFAULT 0")},
+    };
+    for (const auto& [column, type] : readerColumns) {
+        if (!m_db.record(QStringLiteral("pdf_files")).contains(column)
+            && !q.exec(QStringLiteral("ALTER TABLE pdf_files ADD COLUMN %1 %2").arg(column, type))) {
+            qWarning() << "Could not add pdf_files." << column << q.lastError().text();
+        }
+    }
+
     // Drop the tables from the retired GitHub/Backblaze sync so old installs
     // stop carrying credentials we no longer use.
     const QStringList retired = {
@@ -457,6 +468,26 @@ bool DatabaseManager::updateLastOpened(const QString& filePath, const QDateTime&
         "UPDATE pdf_files SET last_opened = :dt WHERE path = :p"));
     q.bindValue(QStringLiteral(":dt"), dt.toString(Qt::ISODate));
     q.bindValue(QStringLiteral(":p"),  filePath);
+    return q.exec();
+}
+
+DatabaseManager::ReadingPosition DatabaseManager::readingPosition(const QString& filePath) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT last_page, zoom FROM pdf_files WHERE path = :p"));
+    q.bindValue(QStringLiteral(":p"), filePath);
+    if (!q.exec() || !q.next())
+        return {};
+    return {q.value(0).toInt(), q.value(1).toDouble()};
+}
+
+bool DatabaseManager::saveReadingPosition(const QString& filePath, const ReadingPosition& position)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("UPDATE pdf_files SET last_page = :page, zoom = :zoom WHERE path = :p"));
+    q.bindValue(QStringLiteral(":page"), position.page);
+    q.bindValue(QStringLiteral(":zoom"), position.zoom);
+    q.bindValue(QStringLiteral(":p"), filePath);
     return q.exec();
 }
 
