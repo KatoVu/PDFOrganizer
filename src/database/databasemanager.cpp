@@ -127,6 +127,17 @@ bool DatabaseManager::createSchema()
                 sync_state       TEXT    NOT NULL DEFAULT 'create'
             )
         )"),
+        // AI conversations about a paper: private to this machine, never synced.
+        QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS ai_local (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_uuid  TEXT    NOT NULL,
+                kind       TEXT    NOT NULL,
+                role       TEXT    NOT NULL,
+                text       TEXT    NOT NULL,
+                created_at TEXT
+            )
+        )"),
         QStringLiteral(R"(
             CREATE TABLE IF NOT EXISTS annotation_cursors (
                 group_id       INTEGER NOT NULL,
@@ -205,6 +216,7 @@ bool DatabaseManager::createSchema()
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_identity_remote ON file_identity(group_id, remote_file_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_pending_tag_ops_folder ON pending_tag_ops(folder_path)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_annotations_file ON annotations(file_uuid)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_ai_local_file ON ai_local(file_uuid)"),
     };
 
     for (const QString& stmt : ddl) {
@@ -1046,6 +1058,63 @@ QStringList DatabaseManager::pathsMatchingText(const QString& query, int limit) 
     while (q.next())
         result << q.value(0).toString();
     return result;
+}
+
+QStringList DatabaseManager::pageText(const QString& hash) const
+{
+    QStringList pages;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT pages FROM text_index WHERE content_hash = ?"));
+    q.addBindValue(hash);
+    if (!q.exec() || !q.next())
+        return pages;
+    for (int i = q.value(0).toInt(); i > 0; --i)
+        pages << QString();
+    q.prepare(QStringLiteral("SELECT page, body FROM page_text WHERE content_hash = ?"));
+    q.addBindValue(hash);
+    if (q.exec()) {
+        while (q.next()) {
+            const int page = q.value(0).toInt();
+            if (page >= 0 && page < pages.size())
+                pages[page] = q.value(1).toString();
+        }
+    }
+    return pages;
+}
+
+QList<DatabaseManager::AiLine> DatabaseManager::aiLines(const QString& fileUuid) const
+{
+    QList<AiLine> lines;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT kind, role, text, created_at FROM ai_local WHERE file_uuid = ? ORDER BY id"));
+    q.addBindValue(fileUuid);
+    if (q.exec()) {
+        while (q.next())
+            lines.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
+                          QDateTime::fromString(q.value(3).toString(), Qt::ISODate)});
+    }
+    return lines;
+}
+
+bool DatabaseManager::addAiLine(const QString& fileUuid, const AiLine& line)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("INSERT INTO ai_local (file_uuid, kind, role, text, created_at) VALUES (?, ?, ?, ?, ?)"));
+    q.addBindValue(fileUuid);
+    q.addBindValue(line.kind);
+    q.addBindValue(line.role);
+    q.addBindValue(line.text);
+    q.addBindValue((line.createdAt.isValid() ? line.createdAt : QDateTime::currentDateTimeUtc()).toUTC().toString(Qt::ISODate));
+    return q.exec();
+}
+
+bool DatabaseManager::clearAiLines(const QString& fileUuid, const QString& kind)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("DELETE FROM ai_local WHERE file_uuid = ? AND kind = ?"));
+    q.addBindValue(fileUuid);
+    q.addBindValue(kind);
+    return q.exec();
 }
 
 void DatabaseManager::pruneText()

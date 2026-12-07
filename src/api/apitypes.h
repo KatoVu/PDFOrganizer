@@ -35,6 +35,7 @@ struct ApiError
     static constexpr auto Unauthorized       = "unauthorized";
     static constexpr auto Forbidden          = "forbidden";
     static constexpr auto NotFound           = "not_found";
+    static constexpr auto AiNotConfigured    = "ai_not_configured";
     static constexpr auto StaleNote          = "stale_note";
     static constexpr auto TagExists          = "tag_exists";
     static constexpr auto EmailTaken         = "email_taken";
@@ -166,6 +167,16 @@ struct ApiNote
 
     [[nodiscard]] bool isValid() const { return id >= 0; }
     static ApiNote fromJson(const QJsonObject& obj);
+};
+
+struct ApiAiAnswer
+{
+    QString   text;
+    QString   model;
+    QDateTime createdAt;
+    bool      cached = false;
+
+    static ApiAiAnswer fromJson(const QJsonObject& obj);
 };
 
 struct ApiViewer

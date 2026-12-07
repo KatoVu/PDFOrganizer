@@ -30,6 +30,7 @@
 #include "views/listview.h"
 #include "views/readerstyle.h"
 #include "views/annotationlayer.h"
+#include "views/askpanel.h"
 #include "views/readerpane.h"
 #include "views/readerwindow.h"
 #include "views/logindialog.h"
@@ -1041,8 +1042,10 @@ void MainWindow::onFileActivated(const QString &filePath) {
     m_reader = new ReaderWindow(m_db, this);
     connect(m_reader, &ReaderWindow::paneOpened, this, [this](ReaderPane *pane) {
       const QString uuid = m_db->ensureFileUuid(pane->filePath());
-      if (!uuid.isEmpty())
-        new AnnotationLayer(pane, m_store, m_api, uuid);
+      if (uuid.isEmpty())
+        return;
+      new AnnotationLayer(pane, m_store, m_api, uuid);
+      new AskPanel(pane, m_store, m_api, m_db, uuid);
     });
     connect(m_reader, &ReaderWindow::currentPaneChanged, this,
             [this](ReaderPane *pane) {

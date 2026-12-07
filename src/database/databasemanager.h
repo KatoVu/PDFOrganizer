@@ -34,6 +34,8 @@
  *                                            – notes, replies and page marks:
  *                                              the server's mirrored, plus
  *                                              local ones not sent yet
+ *   ai_local     (file_uuid, kind, role, text) – AI summary and chat, kept
+ *                                              on this machine only
  *   annotation_cursors(group_id, remote_file_id, last_rev)
  *                                            – how far each file has synced
  *   pending_tag_ops(folder_path, op, tag_name, new_name)
@@ -85,6 +87,14 @@ public:
     bool            renameFilePath(const QString& oldPath, const QString& newPath);
     bool            updateLastOpened(const QString& filePath, const QDateTime& dt);
 
+    struct AiLine
+    {
+        QString   kind;   ///< "summary" or "chat"
+        QString   role;   ///< "user" or "model"
+        QString   text;
+        QDateTime createdAt;
+    };
+
     struct ReadingPosition
     {
         int   page = 0;
@@ -111,8 +121,15 @@ public:
     bool              storePageText(const QString& hash, const QStringList& pages);
     /// Files with a page holding every word of @p query (as word prefixes).
     QStringList       pathsMatchingText(const QString& query, int limit = 1000) const;
+    /// The indexed text of @p hash, one entry per page; empty if not indexed.
+    QStringList       pageText(const QString& hash) const;
     /// Drop text no file points at any more.
     void              pruneText();
+
+    // ── AI conversations (local and private) ──────────────────────────────────
+    QList<AiLine>     aiLines(const QString& fileUuid) const;
+    bool              addAiLine(const QString& fileUuid, const AiLine& line);
+    bool              clearAiLines(const QString& fileUuid, const QString& kind);
 
     // ── Annotations ───────────────────────────────────────────────────────────
     /// Local file ids with notes or marks still waiting to reach the server.

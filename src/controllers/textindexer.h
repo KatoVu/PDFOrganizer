@@ -21,6 +21,9 @@ public:
     /// Look for new or changed files shortly; calls close together collapse.
     void schedule();
 
+    /// Each page's text, read on the calling thread; empty if it will not open.
+    static QStringList readPages(const QString& path);
+
 signals:
     /// Text for @p path became searchable.
     void indexed(const QString& path);

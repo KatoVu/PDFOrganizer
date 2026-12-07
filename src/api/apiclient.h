@@ -174,6 +174,19 @@ public:
     void resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
                      ErrorHandler onError = {});
 
+    // ── AI help ───────────────────────────────────────────────────────────────
+    /// Whether this server has AI help turned on.
+    void aiStatus(Handler<bool> onOk, ErrorHandler onError = {});
+    /// The group's summary of a file; not_found when none was written yet.
+    void aiSummary(int groupId, int fileId, Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+    void summarize(int groupId, int fileId, const QString& paperText, bool refresh,
+                   Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+    void explain(int groupId, int fileId, const QString& selection, const QString& context,
+                 Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+    /// @p messages alternate user/model and end with the user's question.
+    void askPaper(int groupId, int fileId, const QJsonArray& messages, const QString& paperText,
+                  Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+
     /// Tell the group which file this user is reading; fileId -1 means none.
     /// Re-sent automatically after the socket reconnects.
     void setViewing(int groupId, int fileId);

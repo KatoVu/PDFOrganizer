@@ -236,3 +236,13 @@ ApiServerInfo ApiServerInfo::fromJson(const QJsonObject& obj)
     info.registrationOpen  = obj.value(QStringLiteral("registration_open")).toBool(true);
     return info;
 }
+
+ApiAiAnswer ApiAiAnswer::fromJson(const QJsonObject& obj)
+{
+    ApiAiAnswer answer;
+    answer.text      = obj.value(QStringLiteral("text")).toString();
+    answer.model     = obj.value(QStringLiteral("model")).toString();
+    answer.createdAt = QDateTime::fromString(obj.value(QStringLiteral("created_at")).toString(), Qt::ISODateWithMs);
+    answer.cached    = obj.value(QStringLiteral("cached")).toBool();
+    return answer;
+}

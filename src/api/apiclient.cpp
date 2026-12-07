@@ -227,7 +227,10 @@ void ApiClient::send(const QByteArray &method, const QString &path,
 
 void ApiClient::dispatch(const PendingRequest &request) {
   QNetworkRequest netRequest(resolve(request.path));
-  netRequest.setTransferTimeout(kTimeoutMs);
+  // An AI answer can take a while to write and sends nothing until it has.
+  netRequest.setTransferTimeout(request.path.contains(QLatin1String("/ai/"))
+                                    ? 3 * kTimeoutMs
+                                    : kTimeoutMs);
   netRequest.setRawHeader("Accept", "application/json");
   if (request.hasBody) {
     netRequest.setHeader(QNetworkRequest::ContentTypeHeader,
@@ -799,6 +802,77 @@ void ApiClient::resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
       [onOk](const QJsonDocument &doc) {
         if (onOk)
           onOk(ApiNote::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::aiStatus(Handler<bool> onOk, ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/ai/status"), {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(objectFrom(doc).value(QStringLiteral("configured")).toBool());
+      },
+      std::move(onError));
+}
+
+void ApiClient::aiSummary(int groupId, int fileId, Handler<ApiAiAnswer> onOk,
+                          ErrorHandler onError) {
+  send(
+      "GET",
+      QStringLiteral("/groups/%1/files/%2/ai/summary").arg(groupId).arg(fileId),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiAiAnswer::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::summarize(int groupId, int fileId, const QString &paperText,
+                          bool refresh, Handler<ApiAiAnswer> onOk,
+                          ErrorHandler onError) {
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/ai/summary").arg(groupId).arg(fileId),
+      QJsonObject{{QStringLiteral("text"), paperText},
+                  {QStringLiteral("refresh"), refresh}},
+      true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiAiAnswer::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::explain(int groupId, int fileId, const QString &selection,
+                        const QString &context, Handler<ApiAiAnswer> onOk,
+                        ErrorHandler onError) {
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/ai/explain").arg(groupId).arg(fileId),
+      QJsonObject{{QStringLiteral("selection"), selection},
+                  {QStringLiteral("context"), context}},
+      true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiAiAnswer::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::askPaper(int groupId, int fileId, const QJsonArray &messages,
+                         const QString &paperText, Handler<ApiAiAnswer> onOk,
+                         ErrorHandler onError) {
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/ai/chat").arg(groupId).arg(fileId),
+      QJsonObject{{QStringLiteral("messages"), messages},
+                  {QStringLiteral("text"), paperText}},
+      true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiAiAnswer::fromJson(objectFrom(doc)));
       },
       std::move(onError));
 }

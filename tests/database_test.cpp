@@ -141,6 +141,20 @@ int main(int argc, char** argv)
     check(db.pathsMatchingText(QStringLiteral("resume")) == QStringList{path}, "accents do not matter");
     check(db.pathsMatchingText(QStringLiteral("sparse arxiv")).isEmpty(), "words must share a page");
     check(db.pathsMatchingText(QStringLiteral("\"unbalanced")).isEmpty(), "a stray quote is harmless");
+    check(db.pageText(QStringLiteral("h1")).size() == 2
+              && db.pageText(QStringLiteral("h1")).at(1).startsWith(QStringLiteral("We evaluate")),
+          "a file's indexed text reads back page by page");
+
+    // ── AI conversation, local only ──────────────────────────────────────────
+    db.addAiLine(uuid, {QStringLiteral("summary"), QStringLiteral("model"), QStringLiteral("Gist."), {}});
+    db.addAiLine(uuid, {QStringLiteral("chat"), QStringLiteral("user"), QStringLiteral("Why?"), {}});
+    db.addAiLine(uuid, {QStringLiteral("chat"), QStringLiteral("model"), QStringLiteral("Because."), {}});
+    check(db.aiLines(uuid).size() == 3 && db.aiLines(uuid).at(1).text == QStringLiteral("Why?"),
+          "a conversation is kept in order");
+    db.clearAiLines(uuid, QStringLiteral("chat"));
+    check(db.aiLines(uuid).size() == 1 && db.aiLines(uuid).first().kind == QStringLiteral("summary"),
+          "clearing the questions keeps the summary");
+
     db.storePageText(QStringLiteral("orphan"), {QStringLiteral("nothing points here")});
     db.pruneText();
     check(!db.isTextIndexed(QStringLiteral("orphan")) && db.isTextIndexed(QStringLiteral("h1")),
