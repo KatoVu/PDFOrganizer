@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QUrl>
 #include <QStringList>
 
 /**
@@ -201,6 +202,40 @@ struct ApiPaper
     [[nodiscard]] QString shortCitation() const;
     QJsonObject toJson() const;
     static ApiPaper fromJson(const QJsonObject& obj);
+};
+
+struct ApiGraphNode
+{
+    QString id;   ///< OpenAlex id ("W…") or "s2:" + a Semantic Scholar id
+    QString doi;
+    QString title;
+    int     year = 0;
+    QString firstAuthor;
+    int     citedByCount = 0;
+    int     fileId = -1;        ///< the group's listing, when the group has it
+    int     citedByGroup = 0;   ///< how many of the group's papers cite it
+
+    /// "Vaswani 2017", or the start of the title.
+    [[nodiscard]] QString label() const;
+    /// Where to read about it online.
+    [[nodiscard]] QUrl link() const;
+    static ApiGraphNode fromJson(const QJsonObject& obj);
+};
+
+struct ApiGraph
+{
+    ApiGraphNode        paper;
+    QList<ApiGraphNode> references;
+    QList<ApiGraphNode> citedBy;
+    static ApiGraph fromJson(const QJsonObject& obj);
+};
+
+struct ApiMissing
+{
+    QList<ApiGraphNode> papers;
+    int                 considered = 0;
+    int                 total = 0;
+    static ApiMissing fromJson(const QJsonObject& obj);
 };
 
 struct ApiViewer

@@ -348,6 +348,7 @@ QString styleSheet()
         QFrame#askAnswer QLabel { background: transparent; }
         QLabel#paperTitle { color: #e0e3e8; font-size: 12pt; font-weight: 600; background: transparent; }
         QLabel#paperLinks { color: #8a8d95; background: transparent; }
+        QGraphicsView#graphView { background: #1b1d21; border-radius: 6px; }
     )");
 }
 

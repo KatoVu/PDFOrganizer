@@ -49,6 +49,7 @@ set(SOURCES
     src/views/annotationlayer.cpp
     src/views/askpanel.cpp
     src/views/paperpanel.cpp
+    src/views/graphpanel.cpp
     src/utils/paperids.cpp
     src/views/pageview.cpp
     src/views/readerpane.cpp
@@ -93,6 +94,7 @@ set(HEADERS
     src/views/annotationlayer.h
     src/views/askpanel.h
     src/views/paperpanel.h
+    src/views/graphpanel.h
     src/utils/paperids.h
     src/views/pageview.h
     src/views/readerpane.h

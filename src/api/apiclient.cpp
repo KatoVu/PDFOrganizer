@@ -227,10 +227,11 @@ void ApiClient::send(const QByteArray &method, const QString &path,
 
 void ApiClient::dispatch(const PendingRequest &request) {
   QNetworkRequest netRequest(resolve(request.path));
-  // An AI answer can take a while to write and sends nothing until it has.
-  netRequest.setTransferTimeout(request.path.contains(QLatin1String("/ai/"))
-                                    ? 3 * kTimeoutMs
-                                    : kTimeoutMs);
+  // An AI answer or a first citation graph can take a while and sends nothing
+  // until it is done.
+  const bool slow = request.path.contains(QLatin1String("/ai/")) ||
+                    request.path.endsWith(QLatin1String("/graph"));
+  netRequest.setTransferTimeout(slow ? 3 * kTimeoutMs : kTimeoutMs);
   netRequest.setRawHeader("Accept", "application/json");
   if (request.hasBody) {
     netRequest.setHeader(QNetworkRequest::ContentTypeHeader,
@@ -936,6 +937,29 @@ void ApiClient::exportReferences(int groupId, const QString &format, int fileId,
       [onOk](const QJsonDocument &doc) {
         if (onOk)
           onOk(objectFrom(doc).value(QStringLiteral("text")).toString());
+      },
+      std::move(onError));
+}
+
+void ApiClient::paperGraph(int groupId, int fileId, Handler<ApiGraph> onOk,
+                           ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/files/%2/graph").arg(groupId).arg(fileId),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiGraph::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::missingPapers(int groupId, Handler<ApiMissing> onOk,
+                              ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/missing").arg(groupId), {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiMissing::fromJson(objectFrom(doc)));
       },
       std::move(onError));
 }
