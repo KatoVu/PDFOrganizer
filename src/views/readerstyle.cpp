@@ -1,0 +1,268 @@
+#include "readerstyle.h"
+
+#include <QApplication>
+#include <QIconEngine>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPixmap>
+
+namespace ReaderStyle {
+
+namespace {
+
+QPainterPath polyline(std::initializer_list<QPointF> points, bool closed = false)
+{
+    QPainterPath path;
+    auto it = points.begin();
+    path.moveTo(*it);
+    for (++it; it != points.end(); ++it)
+        path.lineTo(*it);
+    if (closed)
+        path.closeSubpath();
+    return path;
+}
+
+QPainterPath pathFor(Icon which)
+{
+    QPainterPath p;
+    switch (which) {
+    case Icon::Select:
+        return polyline({{6, 3}, {6, 19}, {10.5, 14.8}, {13.4, 21}, {16, 19.8}, {13.2, 13.8}, {19, 13.6}}, true);
+    case Icon::Highlight:
+        p.addPath(polyline({{14.5, 3.5}, {20.5, 9.5}, {11, 19}, {5, 13}}, true));
+        p.addPath(polyline({{5, 13}, {3.5, 19.5}, {4.5, 20.5}, {11, 19}}));
+        p.addPath(polyline({{13, 21}, {21, 21}}));
+        return p;
+    case Icon::Underline:
+        p.moveTo(7, 4);
+        p.lineTo(7, 11);
+        p.arcTo(QRectF(7, 6, 10, 10), 180, 180);
+        p.lineTo(17, 4);
+        p.addPath(polyline({{5, 20}, {19, 20}}));
+        return p;
+    case Icon::Note:
+        p.addRoundedRect(QRectF(4, 4, 16, 12.5), 2.5, 2.5);
+        p.addPath(polyline({{8, 16.5}, {8, 20.5}, {12.5, 16.5}}));
+        p.addPath(polyline({{8, 8.5}, {16, 8.5}}));
+        p.addPath(polyline({{8, 12}, {13, 12}}));
+        return p;
+    case Icon::Pen:
+        p.addPath(polyline({{16.5, 3.5}, {20.5, 7.5}, {8, 20}, {4, 20}, {4, 16}}, true));
+        p.addPath(polyline({{14, 6}, {18, 10}}));
+        return p;
+    case Icon::ZoomIn:
+        p.addPath(polyline({{12, 5}, {12, 19}}));
+        p.addPath(polyline({{5, 12}, {19, 12}}));
+        return p;
+    case Icon::ZoomOut:
+        return polyline({{5, 12}, {19, 12}});
+    case Icon::Search:
+        p.addEllipse(QPointF(10.5, 10.5), 6, 6);
+        p.addPath(polyline({{15, 15}, {20, 20}}));
+        return p;
+    case Icon::PanelLeft:
+        p.addRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5);
+        p.addPath(polyline({{9, 4.5}, {9, 19.5}}));
+        return p;
+    case Icon::PanelRight:
+        p.addRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5);
+        p.addPath(polyline({{15, 4.5}, {15, 19.5}}));
+        return p;
+    case Icon::Close:
+        p.addPath(polyline({{6.5, 6.5}, {17.5, 17.5}}));
+        p.addPath(polyline({{17.5, 6.5}, {6.5, 17.5}}));
+        return p;
+    case Icon::Up:
+        return polyline({{6, 15}, {12, 9}, {18, 15}});
+    case Icon::Down:
+        return polyline({{6, 9}, {12, 15}, {18, 9}});
+    case Icon::Focus:
+        p.addPath(polyline({{4, 9}, {4, 4}, {9, 4}}));
+        p.addPath(polyline({{15, 4}, {20, 4}, {20, 9}}));
+        p.addPath(polyline({{20, 15}, {20, 20}, {15, 20}}));
+        p.addPath(polyline({{9, 20}, {4, 20}, {4, 15}}));
+        return p;
+    case Icon::More:
+        p.addEllipse(QPointF(5.5, 12), 0.9, 0.9);
+        p.addEllipse(QPointF(12, 12), 0.9, 0.9);
+        p.addEllipse(QPointF(18.5, 12), 0.9, 0.9);
+        return p;
+    }
+    return p;
+}
+
+bool darkTheme()
+{
+    return qApp->styleSheet().contains(QLatin1String("#1e2024"));
+}
+
+QColor colorFor(QIcon::Mode mode, QIcon::State state)
+{
+    const bool dark = darkTheme();
+    if (mode == QIcon::Disabled)
+        return dark ? QColor(0x5a, 0x5d, 0x65) : QColor(0xa0, 0xa3, 0xa8);
+    if (state == QIcon::On)
+        return dark ? QColor(0x6e, 0xa8, 0xff) : QColor(0x1f, 0x5f, 0xd6);
+    if (mode == QIcon::Active)
+        return dark ? QColor(0xe0, 0xe3, 0xe8) : QColor(0x1e, 0x20, 0x24);
+    return dark ? QColor(0xb0, 0xb3, 0xb8) : QApplication::palette().color(QPalette::ButtonText);
+}
+
+class StrokeIconEngine : public QIconEngine
+{
+public:
+    explicit StrokeIconEngine(Icon which) : m_which(which) {}
+
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
+    {
+        const qreal side = qMin(rect.width(), rect.height());
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->translate(rect.center().x() - side / 2 + 0.5, rect.center().y() - side / 2 + 0.5);
+        painter->scale(side / 24.0, side / 24.0);
+        QPen pen(colorFor(mode, state), 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter->setPen(pen);
+        painter->setBrush(Qt::NoBrush);
+        painter->drawPath(pathFor(m_which));
+        painter->restore();
+    }
+
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return scaledPixmap(size, mode, state, 1.0);
+    }
+
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        QPixmap pix(size * scale);
+        pix.setDevicePixelRatio(scale);
+        pix.fill(Qt::transparent);
+        QPainter painter(&pix);
+        paint(&painter, QRect(QPoint(0, 0), size), mode, state);
+        return pix;
+    }
+
+    QIconEngine* clone() const override { return new StrokeIconEngine(m_which); }
+
+private:
+    Icon m_which;
+};
+
+}
+
+QIcon icon(Icon which)
+{
+    return QIcon(new StrokeIconEngine(which));
+}
+
+QColor authorColor(int userId)
+{
+    static const QColor hues[] = {
+        QColor(0xf5, 0xc2, 0x1b),
+        QColor(0x4d, 0x8e, 0xff),
+        QColor(0x3f, 0xbf, 0x6f),
+        QColor(0xff, 0x6b, 0xa8),
+        QColor(0xff, 0x8a, 0x3d),
+        QColor(0xa0, 0x7b, 0xff),
+        QColor(0x22, 0xb8, 0xc8),
+        QColor(0xff, 0x5a, 0x5a),
+    };
+    if (userId < 0)
+        return hues[0];
+    return hues[(static_cast<quint32>(userId) * 2654435761u >> 16) % 8];
+}
+
+QString styleSheet()
+{
+    return QStringLiteral(R"(
+        QWidget#readerStrip {
+            background: #1e2024;
+            border-bottom: 1px solid #27292e;
+        }
+        QLabel#readerTitle { color: #b0b3b8; font-size: 9pt; }
+        QLabel#readerPageLabel { color: #8a8d95; font-size: 8pt; }
+        QToolButton#readerStripButton::menu-indicator { image: none; width: 0; }
+        QToolButton#readerStripButton, QToolButton#readerPillButton {
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 4px;
+        }
+        QToolButton#readerStripButton:hover, QToolButton#readerPillButton:hover {
+            background: #2d3035;
+        }
+        QToolButton#readerStripButton:checked, QToolButton#readerPillButton:checked {
+            background: #2b4060;
+        }
+        QFrame#readerPill, QFrame#readerPopover, QFrame#readerSearch {
+            background: #27292e;
+            border: 1px solid #3a3d42;
+            border-radius: 10px;
+        }
+        QFrame#readerPillDivider { background: #3a3d42; }
+        QToolButton#readerZoomLabel {
+            background: transparent;
+            border: none;
+            color: #b0b3b8;
+            font-size: 8pt;
+            min-width: 44px;
+            padding: 4px 2px;
+        }
+        QToolButton#readerZoomLabel:hover { color: #e0e3e8; }
+        QPushButton#readerPopoverButton {
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 5px 10px;
+            color: #e0e3e8;
+        }
+        QPushButton#readerPopoverButton:hover { background: #2b4060; color: #ffffff; }
+        QFrame#readerSearch QLineEdit {
+            background: transparent;
+            border: none;
+            padding: 3px 4px;
+            min-width: 200px;
+        }
+        QFrame#readerSearch QLabel, QFrame#readerPill QLabel, QFrame#readerPopover QLabel {
+            background: transparent;
+        }
+        QLabel#readerSearchCount { color: #8a8d95; font-size: 8pt; padding: 0 4px; }
+        QTabWidget#readerDrawer::pane { border: none; }
+        QTabWidget#readerDrawer QTabBar::tab {
+            background: transparent;
+            color: #8a8d95;
+            padding: 7px 12px;
+            border: none;
+            border-bottom: 2px solid transparent;
+        }
+        QTabWidget#readerDrawer QTabBar::tab:selected {
+            color: #e0e3e8;
+            border-bottom: 2px solid #4d8eff;
+        }
+        QTabWidget#readerDrawer QTabBar::tab:hover { color: #e0e3e8; }
+        QTreeView#readerOutline {
+            background: #1e2024;
+            border: none;
+            outline: none;
+        }
+        QTreeView#readerOutline::item { padding: 4px 2px; color: #b0b3b8; }
+        QTreeView#readerOutline::item:hover { color: #e0e3e8; }
+        QTreeView#readerOutline::item:selected { background: #2b4060; color: #e0e3e8; }
+        QLabel#readerEmpty { color: #8a8d95; padding: 16px; }
+        QTabWidget#readerTabs::pane { border: none; }
+        QTabWidget#readerTabs QTabBar::tab {
+            background: #1e2024;
+            color: #8a8d95;
+            padding: 6px 14px;
+            border: none;
+            border-right: 1px solid #27292e;
+            max-width: 240px;
+        }
+        QTabWidget#readerTabs QTabBar::tab:selected { background: #27292e; color: #e0e3e8; }
+        QTabWidget#readerTabs QTabBar::tab:hover { color: #e0e3e8; }
+        PageView { qproperty-groundColor: #1e2024; }
+    )");
+}
+
+}

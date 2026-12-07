@@ -1,0 +1,140 @@
+#pragma once
+#include <QAbstractScrollArea>
+#include <QHash>
+#include <QPdfDocument>
+#include <QPdfLink>
+#include <QPdfSearchModel>
+#include <QPointer>
+#include <QPolygonF>
+
+class QPdfLinkModel;
+class QPdfPageRenderer;
+
+/// Something drawn over a page. Coordinates are fractions of the page (0..1),
+/// so they survive zoom, DPI and re-rendering.
+struct PageMark
+{
+    QString          id;
+    int              page = -1;
+    QString          kind;        ///< "highlight", "underline", "note" or "ink"
+    QList<QPolygonF> shapes;      ///< quads, ink strokes, or one point for a note
+    QColor           color;
+    bool             mine = false;
+    bool             hasThread = false;
+};
+
+class PageView : public QAbstractScrollArea
+{
+    Q_OBJECT
+    Q_PROPERTY(QColor groundColor READ groundColor WRITE setGroundColor)
+
+public:
+    enum class Tool { Select, Highlight, Underline, Note, Pen };
+
+    explicit PageView(QWidget* parent = nullptr);
+
+    void setDocument(QPdfDocument* document);
+    QPdfDocument* document() const { return m_doc; }
+
+    int  currentPage() const { return m_currentPage; }
+    void goToPage(int page, QPointF location = {});
+
+    qreal zoom() const { return m_zoom; }
+    bool  fitsWidth() const { return m_fitWidth; }
+    void  setZoom(qreal zoom);
+    void  zoomBy(qreal factor);
+    void  fitWidth();
+
+    Tool tool() const { return m_tool; }
+    void setTool(Tool tool);
+
+    void setSearchModel(QPdfSearchModel* model);
+    void showSearchResult(int index);
+
+    void setOwnColor(const QColor& color) { m_ownColor = color; }
+    void setMarks(const QList<PageMark>& marks);
+    void setFocusedMark(const QString& id);
+    /// Scroll so the mark is on screen.
+    void revealMark(const QString& id);
+
+    QString          selectedText() const { return m_selectionText; }
+    int              selectionPage() const { return m_selectionPage; }
+    QList<QPolygonF> selectionShapes() const;
+    QRect            selectionRect() const;
+    void             clearSelection();
+
+    QColor groundColor() const { return m_ground; }
+    void   setGroundColor(const QColor& color) { m_ground = color; viewport()->update(); }
+
+signals:
+    void currentPageChanged(int page);
+    void zoomChanged();
+    void selectionFinished();
+    void selectionCleared();
+    void markActivated(const QString& id);
+    void markRequested(PageView::Tool tool, int page, const QList<QPolygonF>& shapes, const QString& quote);
+    void notePlaced(int page, QPointF position);
+    void pointerMoved();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void scrollContentsBy(int dx, int dy) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    bool viewportEvent(QEvent* event) override;
+
+private:
+    void   relayout();
+    void   updateScrollRanges();
+    void   updateCurrentPage();
+    void   zoomAround(qreal zoom, QPoint anchor);
+    qreal  pixelsPerPoint() const;
+    QRectF pageRect(int page) const;
+    int    pageAt(QPoint pos) const;
+    QPointF toPoints(int page, QPoint pos) const;
+    QPointF toFraction(int page, QPoint pos) const;
+    QPointF fromFraction(const QRectF& pageRect, QPointF fraction) const;
+    QString markAt(QPoint pos) const;
+    QPdfLink linkAt(QPoint pos) const;
+    void   requestRender(int page, const QRectF& rect);
+    void   paintMarks(QPainter& painter, int page, const QRectF& rect);
+    void   paintSearchHits(QPainter& painter, int page, const QRectF& rect);
+    QRectF markBounds(const PageMark& mark, const QRectF& rect) const;
+    QPointF threadPip(const PageMark& mark, const QRectF& rect) const;
+
+    QPointer<QPdfDocument>    m_doc;
+    QPdfPageRenderer*         m_renderer = nullptr;
+    QPdfLinkModel*            m_links = nullptr;
+    QPointer<QPdfSearchModel> m_search;
+    int                       m_searchIndex = -1;
+
+    QList<QRectF>             m_pages;     ///< document coordinates at the current zoom
+    QSizeF                    m_docSize;
+    QHash<int, QImage>        m_cache;
+    QHash<int, QSize>         m_requested;
+
+    qreal m_zoom = 1.0;
+    bool  m_fitWidth = true;
+    int   m_currentPage = 0;
+    Tool  m_tool = Tool::Select;
+    QColor m_ground = QColor(0xd4, 0xd6, 0xda);
+    QColor m_ownColor = QColor(0xf5, 0xc2, 0x1b);
+
+    QList<PageMark> m_marks;
+    QString         m_focusedMark;
+    QString         m_hoverMark;
+
+    bool          m_pressed = false;
+    bool          m_dragged = false;
+    QPoint        m_pressPos;
+    int           m_pressPage = -1;
+    QPointF       m_selectionStart;
+    int           m_selectionPage = -1;
+    QString          m_selectionText;
+    QList<QPolygonF> m_selectionBounds;   ///< page points
+    QPolygonF     m_ink;
+};

@@ -15,7 +15,7 @@ class ThumbnailGenerator;
  * ────────────────
  *  • Bootstrap: load persisted files from DB → populate PdfModel
  *  • Connect FolderWatcher signals → write new/removed files to DB + Model
- *  • Open a PDF externally → record last-opened timestamp
+ *  • Record when a PDF is opened (optionally in an external viewer)
  *  • Coordinate ThumbnailGenerator → push thumbnails into PdfModel
  *
  * This class intentionally knows nothing about the UI.
@@ -36,6 +36,9 @@ public:
 
     /// Open the PDF at @p filePath in an external viewer and record the timestamp.
     void openPdf(const QString& filePath);
+
+    /// Record that @p filePath was opened (in the built-in reader or elsewhere).
+    void recordOpened(const QString& filePath);
 
     /// Request a thumbnail for @p filePath (no-op if already generated).
     void requestThumbnail(const QString& filePath);
