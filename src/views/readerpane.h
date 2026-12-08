@@ -67,6 +67,8 @@ public:
 signals:
     void toolChanged(PageView::Tool tool);
     void focusModeChanged(bool on);
+    void openFileRequested();
+    void libraryRequested();
     /// A Tab surface wants showing; the window gives it a tab titled @p name.
     void tabRequested(QWidget* page, const QString& name);
 

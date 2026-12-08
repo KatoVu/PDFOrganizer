@@ -102,6 +102,11 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    /// Open @p paths in the reader, or its start page when there are none.
+    /// @p readerOnly keeps the library and its sign-in prompt out of the way.
+    void openInReader(const QStringList& paths, bool readerOnly);
+    void showLibrary();
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -121,6 +126,7 @@ private slots:
 
     // ── PDF events ────────────────────────────────────────────────────────────
     void onFileActivated   (const QString& filePath);
+    void ensureReader();
     void onEditTagsRequested(const QString& filePath);
     /// Take a file out of its group, and — only if asked, and only for the
     /// owner — out of cloud storage too. This is the *only* path that destroys
@@ -642,6 +648,8 @@ private:
     /// scan cannot create a second group under the same name.
     QSet<QString>    m_foldersCreatingGroup;
     bool             m_signingIn = false;
+    /// Started to read a file: no sign-in prompt until the library is opened.
+    bool             m_readerOnly = false;
     /// How many times restoreSessionOrPrompt() has retried a refresh that
     /// failed for a reason other than the token itself being rejected — a
     /// server that has not finished waking up from a cold boot, say. Reset to

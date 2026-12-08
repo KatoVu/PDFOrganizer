@@ -273,6 +273,9 @@ QWidget* ReaderPane::buildStrip()
     auto* more = iconButton(Icon::More, tr("More"), QStringLiteral("readerStripButton"), m_strip);
     more->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(more);
+    menu->addAction(tr("Open another PDF…"), QKeySequence::Open, this, &ReaderPane::openFileRequested);
+    menu->addAction(tr("Library"), this, &ReaderPane::libraryRequested);
+    menu->addSeparator();
     menu->addAction(tr("Open in system viewer"), this, [this] { PdfOpener::open(m_filePath); });
     menu->addAction(tr("Show in folder"), this, [this] { PdfOpener::reveal(m_filePath); });
     menu->addSeparator();

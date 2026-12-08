@@ -186,9 +186,15 @@ target_link_libraries(PDFOrganizer PRIVATE
 if(WIN32)
     set_target_properties(PDFOrganizer PROPERTIES WIN32_EXECUTABLE TRUE)
 elseif(APPLE)
+    # The custom plist lists PDF as a document type, so Finder offers "Open With" PDFOrganizer.
     set_target_properties(PDFOrganizer PROPERTIES
         MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/resources/macos/Info.plist.in
         MACOSX_BUNDLE_ICON_FILE app.icns
+        MACOSX_BUNDLE_GUI_IDENTIFIER app.pdforganizer.PDFOrganizer
+        MACOSX_BUNDLE_BUNDLE_NAME PDFOrganizer
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PDFORG_VERSION}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PDFORG_VERSION}
     )
 endif()
 
