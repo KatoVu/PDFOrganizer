@@ -50,11 +50,29 @@ public:
 
     void sync(const QString& fileUuid, std::function<void()> onDone = {});
 
+    /// Take back this user's last create, delete or edit on the file; returns what was undone, or empty.
+    QString undo(const QString& fileUuid);
+    QString redo(const QString& fileUuid);
+
 signals:
     void changed(const QString& fileUuid);
     void problem(const QString& message);
 
 private:
+    struct Step
+    {
+        enum class Op { Create, Remove, Edit } op;
+        QList<Annotation> rows;   ///< the row, then any of this user's replies to it
+        QString           before;
+        QString           after;
+    };
+
+    void    record(const QString& fileUuid, Step step);
+    QString replay(const QString& fileUuid, bool forward);
+    QString restore(const QList<Annotation>& rows);
+    QString currentId(QString clientId) const;
+    static QString describe(const Step& step);
+
     void pushNext(const QString& fileUuid, Target target, QStringList queue);
     void pull(const QString& fileUuid, Target target);
     void finish(const QString& fileUuid);
@@ -67,4 +85,8 @@ private:
     QSet<QString>    m_running;
     QSet<QString>    m_again;
     QHash<QString, QList<std::function<void()>>> m_waiting;
+    QHash<QString, QList<Step>> m_undo;
+    QHash<QString, QList<Step>> m_redo;
+    QHash<QString, QString>     m_renamed;   ///< ids of rows that undo/redo brought back as new rows
+    bool                        m_replaying = false;
 };

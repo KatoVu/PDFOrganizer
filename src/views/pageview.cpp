@@ -30,6 +30,27 @@ const QColor kSearchCurrent(77, 142, 255, 130);
 constexpr qint64 kWholePageBudget = 2400 * 3200;
 constexpr int kTile = 512;
 
+QCursor eraserCursor()
+{
+    QPixmap pixmap(20, 20);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(Qt::white, 3));
+    painter.drawEllipse(QRectF(3, 3, 14, 14));
+    painter.setPen(QPen(QColor(30, 32, 36), 1.5));
+    painter.drawEllipse(QRectF(3, 3, 14, 14));
+    return QCursor(pixmap, 10, 10);
+}
+
+qreal distanceToSegment(QPointF p, QPointF a, QPointF b)
+{
+    const QPointF ab = b - a;
+    const qreal length = QPointF::dotProduct(ab, ab);
+    const qreal t = length > 0 ? qBound(0.0, QPointF::dotProduct(p - a, ab) / length, 1.0) : 0.0;
+    return QLineF(p, a + t * ab).length();
+}
+
 quint64 tileKey(int page, int fullWidth, int column, int row)
 {
     return (quint64(page) << 48) | (quint64(fullWidth & 0xffff) << 32) | (quint64(column & 0xffff) << 16)
@@ -78,7 +99,8 @@ void PageView::setDocument(QPdfDocument* document)
     if (m_doc)
         disconnect(m_doc, nullptr, this, nullptr);
     m_doc = document;
-    m_links->setDocument(document);
+    if (document)
+        m_links->setDocument(document);
     m_cache.clear();
     m_tiles.clear();
     m_pointSizes.clear();
@@ -671,6 +693,39 @@ QString PageView::markAt(QPoint pos) const
     return {};
 }
 
+void PageView::eraseAt(QPoint pos)
+{
+    for (int i = int(m_marks.size()) - 1; i >= 0; --i) {
+        const PageMark& mark = m_marks[i];
+        if (!mark.mine || mark.hasThread || mark.kind == QLatin1String("note"))
+            continue;
+        const QRectF rect = pageRect(mark.page);
+        if (rect.isEmpty())
+            continue;
+        bool hit = false;
+        for (const QPolygonF& shape : mark.shapes) {
+            QPolygonF mapped;
+            for (const QPointF& f : shape)
+                mapped << fromFraction(rect, f);
+            if (mark.kind == QLatin1String("ink")) {
+                const qreal reach = qMax(6.0, 1.4 * pixelsPerPoint());
+                for (int j = 1; j < mapped.size() && !hit; ++j)
+                    hit = distanceToSegment(pos, mapped[j - 1], mapped[j]) <= reach;
+            } else {
+                hit = mapped.boundingRect().adjusted(-2, -2, 2, 2).contains(pos);
+            }
+            if (hit)
+                break;
+        }
+        if (hit) {
+            const QString id = mark.id;
+            m_marks.removeAt(i);
+            viewport()->update();
+            emit markErased(id);
+        }
+    }
+}
+
 QPdfLink PageView::linkAt(QPoint pos) const
 {
     const int page = pageAt(pos);
@@ -725,16 +780,26 @@ bool PageView::viewportEvent(QEvent* event)
 
 void PageView::mousePressEvent(QMouseEvent* event)
 {
+    const QPoint pos = event->position().toPoint();
+    if (event->button() == Qt::RightButton) {
+        const QString mark = markAt(pos);
+        if (!mark.isEmpty()) {
+            setFocusedMark(mark);
+            emit markMenuRequested(mark, event->globalPosition().toPoint());
+            return;
+        }
+    }
     if (event->button() != Qt::LeftButton) {
         QAbstractScrollArea::mousePressEvent(event);
         return;
     }
-    const QPoint pos = event->position().toPoint();
     m_pressed = true;
     m_dragged = false;
     m_pressPos = pos;
     m_pressPage = pageAt(pos);
-    if (m_tool == Tool::Pen) {
+    if (m_tool == Tool::Eraser) {
+        eraseAt(pos);
+    } else if (m_tool == Tool::Pen) {
         m_ink.clear();
         if (m_pressPage >= 0)
             m_ink << toFraction(m_pressPage, pos);
@@ -754,7 +819,9 @@ void PageView::mouseMoveEvent(QMouseEvent* event)
             m_hoverMark = hover;
             viewport()->update();
         }
-        if (m_tool == Tool::Pen || m_tool == Tool::Note)
+        if (m_tool == Tool::Eraser)
+            viewport()->setCursor(pageAt(pos) >= 0 ? eraserCursor() : QCursor(Qt::ArrowCursor));
+        else if (m_tool == Tool::Pen || m_tool == Tool::Note)
             viewport()->setCursor(pageAt(pos) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
         else if (!hover.isEmpty() || linkAt(pos).isValid())
             viewport()->setCursor(Qt::PointingHandCursor);
@@ -763,6 +830,10 @@ void PageView::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
+    if (m_tool == Tool::Eraser) {
+        eraseAt(pos);
+        return;
+    }
     if (!m_dragged && (pos - m_pressPos).manhattanLength() < QApplication::startDragDistance())
         return;
     m_dragged = true;
@@ -793,6 +864,8 @@ void PageView::mouseReleaseEvent(QMouseEvent* event)
     }
     m_pressed = false;
     const QPoint pos = event->position().toPoint();
+    if (m_tool == Tool::Eraser)
+        return;
 
     if (!m_dragged) {
         if (m_tool == Tool::Note && m_pressPage >= 0) {

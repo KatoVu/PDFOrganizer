@@ -51,6 +51,11 @@ QPainterPath pathFor(Icon which)
         p.addPath(polyline({{16.5, 3.5}, {20.5, 7.5}, {8, 20}, {4, 20}, {4, 16}}, true));
         p.addPath(polyline({{14, 6}, {18, 10}}));
         return p;
+    case Icon::Eraser:
+        p.addPath(polyline({{8.5, 20}, {3.5, 15}, {14, 4.5}, {20.5, 11}, {11.5, 20}}, true));
+        p.addPath(polyline({{8.5, 9.5}, {15, 16}}));
+        p.addPath(polyline({{11.5, 20}, {20, 20}}));
+        return p;
     case Icon::ZoomIn:
         p.addPath(polyline({{12, 5}, {12, 19}}));
         p.addPath(polyline({{5, 12}, {19, 12}}));
@@ -228,6 +233,30 @@ QString styleSheet()
             background: transparent;
         }
         QLabel#readerSearchCount { color: #8a8d95; font-size: 8pt; padding: 0 4px; }
+        QLabel#readerStatus { color: #8a8d95; font-size: 8pt; padding: 0 6px; }
+        QLabel#readerToast {
+            background: #27292e;
+            color: #e0e3e8;
+            border: 1px solid #3a3d42;
+            border-radius: 8px;
+            padding: 6px 12px;
+        }
+        QFrame#readerShortcuts {
+            background: #23252a;
+            border: 1px solid #3a3d42;
+            border-radius: 12px;
+        }
+        QFrame#readerShortcuts QWidget { background: transparent; }
+        QFrame#readerShortcuts QLabel { color: #c4c7cc; }
+        QLabel#readerShortcutsHeading { color: #e0e3e8; font-weight: 600; padding-bottom: 4px; }
+        QLabel#readerShortcutsKey {
+            color: #e0e3e8;
+            background: #2f3237;
+            border: 1px solid #3a3d42;
+            border-radius: 4px;
+            padding: 1px 6px;
+            font-size: 8pt;
+        }
         QTabWidget#readerDrawer::pane { border: none; }
         QTabWidget#readerDrawer QTabBar::tab {
             background: transparent;

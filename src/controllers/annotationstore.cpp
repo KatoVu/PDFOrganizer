@@ -73,6 +73,7 @@ QString AnnotationStore::create(Annotation annotation)
     annotation.sync = Annotation::Sync::Create;
     if (!m_db->saveAnnotation(annotation))
         return {};
+    record(annotation.fileUuid, {Step::Op::Create, {annotation}, {}, {}});
     emit changed(annotation.fileUuid);
     sync(annotation.fileUuid);
     return annotation.clientId;
@@ -83,6 +84,7 @@ void AnnotationStore::edit(const QString& clientId, const QString& body)
     Annotation a = get(clientId);
     if (!a.isValid() || a.body == body)
         return;
+    record(a.fileUuid, {Step::Op::Edit, {a}, a.body, body});
     a.body = body;
     a.updatedAt = QDateTime::currentDateTimeUtc();
     if (a.sync == Annotation::Sync::Synced)
@@ -99,6 +101,14 @@ void AnnotationStore::remove(const QString& clientId)
     Annotation a = get(clientId);
     if (!a.isValid())
         return;
+    if (!m_replaying) {
+        Step step{Step::Op::Remove, {a}, {}, {}};
+        for (const Annotation& reply : forFile(a.fileUuid)) {
+            if (reply.parentClientId == clientId && canEdit(reply))
+                step.rows << reply;
+        }
+        record(a.fileUuid, step);
+    }
     if (a.serverId < 0) {
         m_db->removeAnnotation(clientId);
     } else {
@@ -107,6 +117,100 @@ void AnnotationStore::remove(const QString& clientId)
     }
     emit changed(a.fileUuid);
     sync(a.fileUuid);
+}
+
+void AnnotationStore::record(const QString& fileUuid, Step step)
+{
+    if (m_replaying)
+        return;
+    QList<Step>& steps = m_undo[fileUuid];
+    steps.append(std::move(step));
+    if (steps.size() > 100)
+        steps.removeFirst();
+    m_redo.remove(fileUuid);
+}
+
+QString AnnotationStore::currentId(QString clientId) const
+{
+    while (m_renamed.contains(clientId))
+        clientId = m_renamed.value(clientId);
+    return clientId;
+}
+
+QString AnnotationStore::restore(const QList<Annotation>& rows)
+{
+    if (rows.isEmpty())
+        return {};
+    Annotation root = rows.first();
+    root.parentClientId = currentId(root.parentClientId);
+    if (root.isReply())
+        root.parentServerId = get(root.parentClientId).serverId;
+    const QString id = create(root);
+    if (id.isEmpty())
+        return {};
+    m_renamed.insert(rows.first().clientId, id);
+    for (int i = 1; i < rows.size(); ++i) {
+        Annotation reply = rows[i];
+        reply.parentClientId = id;
+        reply.parentServerId = -1;
+        m_renamed.insert(rows[i].clientId, create(reply));
+    }
+    return id;
+}
+
+QString AnnotationStore::describe(const Step& step)
+{
+    const Annotation& a = step.rows.first();
+    const QString what = a.isReply()                            ? tr("reply")
+        : a.kind == QLatin1String("ink")                        ? tr("drawing")
+        : a.kind == QLatin1String("underline")                  ? tr("underline")
+        : a.kind == QLatin1String("highlight") && a.body.isEmpty() ? tr("highlight")
+                                                                : tr("comment");
+    switch (step.op) {
+    case Step::Op::Create: return tr("Added %1").arg(what);
+    case Step::Op::Remove: return tr("Deleted %1").arg(what);
+    case Step::Op::Edit:   return tr("Edited %1").arg(what);
+    }
+    return {};
+}
+
+QString AnnotationStore::replay(const QString& fileUuid, bool forward)
+{
+    QList<Step>& from = forward ? m_redo[fileUuid] : m_undo[fileUuid];
+    QList<Step>& to = forward ? m_undo[fileUuid] : m_redo[fileUuid];
+    while (!from.isEmpty()) {
+        const Step step = from.takeLast();
+        const QString id = currentId(step.rows.first().clientId);
+        const Annotation now = get(id);
+        const bool present = now.isValid() && now.sync != Annotation::Sync::Delete;
+        // Steps whose row someone else has since deleted are skipped, not replayed onto nothing.
+        const bool wantPresent = (step.op == Step::Op::Remove) != forward;
+        if (step.op != Step::Op::Edit && present == wantPresent)
+            continue;
+        if (step.op == Step::Op::Edit && !present)
+            continue;
+        m_replaying = true;
+        if (step.op == Step::Op::Edit)
+            edit(id, forward ? step.after : step.before);
+        else if (wantPresent)
+            restore(step.rows);
+        else
+            remove(id);
+        m_replaying = false;
+        to.append(step);
+        return describe(step);
+    }
+    return {};
+}
+
+QString AnnotationStore::undo(const QString& fileUuid)
+{
+    return replay(fileUuid, false);
+}
+
+QString AnnotationStore::redo(const QString& fileUuid)
+{
+    return replay(fileUuid, true);
 }
 
 void AnnotationStore::setResolved(const QString& clientId, bool resolved)

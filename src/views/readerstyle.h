@@ -10,6 +10,7 @@ enum class Icon {
     Underline,
     Note,
     Pen,
+    Eraser,
     ZoomIn,
     ZoomOut,
     Search,

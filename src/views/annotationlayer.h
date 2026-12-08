@@ -32,6 +32,10 @@ private:
     void activate(const QString& id, bool reveal);
     void step(int delta);
     void commentOnSelection();
+    void removeMark(const QString& id);
+    void showMarkMenu(const QString& id, QPoint globalPos);
+    void undo(bool redo);
+    void updateStatus();
     void showViewers(int groupId, int fileId, const QList<ApiViewer>& viewers);
     Placement relocate(const Annotation& stale);
 
@@ -42,4 +46,5 @@ private:
     ThreadPanel*     m_panel;
     QWidget*         m_avatars;
     QHash<QString, Placement> m_relocated;
+    bool m_touched = false;
 };

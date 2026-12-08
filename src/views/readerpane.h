@@ -52,6 +52,10 @@ public:
     void setTool(PageView::Tool tool);
     void setFocusMode(bool on);
     bool focusMode() const { return m_focusMode; }
+    /// A short message above the tool pill that fades by itself.
+    void showToast(const QString& text);
+    /// Quiet status at the right of the title strip, such as whether marks are saved.
+    void setStatus(const QString& text, const QString& tip = {});
 
 signals:
     void toolChanged(PageView::Tool tool);
@@ -70,6 +74,7 @@ private:
     void buildSearch(QWidget* host);
     void installShortcuts();
     void positionOverlays();
+    void showShortcuts();
     void showPopover();
     void bumpPill();
     void fadePill();
@@ -97,6 +102,10 @@ private:
     QWidget*      m_strip = nullptr;
     QLabel*       m_titleLabel = nullptr;
     QLabel*       m_pageLabel = nullptr;
+    QLabel*       m_statusLabel = nullptr;
+    QLabel*       m_toast = nullptr;
+    QTimer*       m_toastTimer = nullptr;
+    QFrame*       m_shortcuts = nullptr;
     QHBoxLayout*  m_stripExtras = nullptr;
     QToolButton*  m_leftToggle = nullptr;
     QToolButton*  m_rightToggle = nullptr;

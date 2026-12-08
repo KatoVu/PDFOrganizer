@@ -8,6 +8,7 @@
 #include <QClipboard>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -128,6 +129,13 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
     connect(m_splitter, &QSplitter::splitterMoved, this, &ReaderPane::saveSplitter);
 
     buildPill(m_center);
+    m_toast = new QLabel(m_center);
+    m_toast->setObjectName(QStringLiteral("readerToast"));
+    m_toast->hide();
+    m_toastTimer = new QTimer(this);
+    m_toastTimer->setSingleShot(true);
+    m_toastTimer->setInterval(2600);
+    connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
     buildPopover(m_center);
     buildSearch(m_center);
     installShortcuts();
@@ -259,6 +267,11 @@ QWidget* ReaderPane::buildStrip()
     m_stripExtras->setSpacing(4);
     layout->addLayout(m_stripExtras);
 
+    m_statusLabel = new QLabel(m_strip);
+    m_statusLabel->setObjectName(QStringLiteral("readerStatus"));
+    m_statusLabel->hide();
+    layout->addWidget(m_statusLabel);
+
     m_pageLabel = new QLabel(m_strip);
     m_pageLabel->setObjectName(QStringLiteral("readerPageLabel"));
     layout->addSpacing(8);
@@ -275,6 +288,7 @@ QWidget* ReaderPane::buildStrip()
     menu->addAction(tr("Open in system viewer"), this, [this] { PdfOpener::open(m_filePath); });
     menu->addAction(tr("Show in folder"), this, [this] { PdfOpener::reveal(m_filePath); });
     menu->addSeparator();
+    menu->addAction(tr("Keyboard shortcuts"), QKeySequence(Qt::Key_Question), this, [this] { showShortcuts(); });
     menu->addAction(tr("Focus mode"), QKeySequence(Qt::Key_F), this, [this] { setFocusMode(!m_focusMode); });
     menu->addAction(tr("Full screen"), QKeySequence::FullScreen, this, [this] {
         window()->setWindowState(window()->windowState() ^ Qt::WindowFullScreen);
@@ -388,6 +402,7 @@ void ReaderPane::buildPill(QWidget* host)
         {PageView::Tool::Underline, Icon::Underline, tr("Underline  U")},
         {PageView::Tool::Note, Icon::Note, tr("Pin a note  N")},
         {PageView::Tool::Pen, Icon::Pen, tr("Draw  P")},
+        {PageView::Tool::Eraser, Icon::Eraser, tr("Erase your drawings and marks  E")},
     };
     for (const auto& entry : tools) {
         QToolButton* button = iconButton(entry.icon, entry.tip, QStringLiteral("readerPillButton"), m_pill);
@@ -641,6 +656,9 @@ void ReaderPane::installShortcuts()
     bind(QKeySequence(Qt::Key_U), [this] { setTool(PageView::Tool::Underline); });
     bind(QKeySequence(Qt::Key_N), [this] { setTool(PageView::Tool::Note); });
     bind(QKeySequence(Qt::Key_P), [this] { setTool(PageView::Tool::Pen); });
+    bind(QKeySequence(Qt::Key_E), [this] { setTool(PageView::Tool::Eraser); });
+    bind(QKeySequence(Qt::Key_Question), [this] { showShortcuts(); });
+    bind(QKeySequence::HelpContents, [this] { showShortcuts(); });
     bind(QKeySequence(Qt::Key_BracketLeft), [this] { toggleLeftDrawer(); });
     bind(QKeySequence(Qt::Key_BracketRight), [this] { toggleRightDrawer(); });
     bind(QKeySequence(Qt::Key_F), [this] { setFocusMode(!m_focusMode); });
@@ -665,7 +683,7 @@ void ReaderPane::setTool(PageView::Tool tool)
     m_view->setTool(tool);
     m_view->clearSelection();
     const PageView::Tool order[] = {PageView::Tool::Select, PageView::Tool::Highlight, PageView::Tool::Underline,
-                                    PageView::Tool::Note, PageView::Tool::Pen};
+                                    PageView::Tool::Note, PageView::Tool::Pen, PageView::Tool::Eraser};
     for (int i = 0; i < m_toolButtons.size(); ++i)
         m_toolButtons[i]->setChecked(order[i] == tool);
     bumpPill();
@@ -741,6 +759,90 @@ void ReaderPane::updatePageLabel()
     }
 }
 
+void ReaderPane::showToast(const QString& text)
+{
+    m_toast->setText(text);
+    m_toast->adjustSize();
+    m_toast->show();
+    m_toast->raise();
+    positionOverlays();
+    m_toastTimer->start();
+}
+
+void ReaderPane::setStatus(const QString& text, const QString& tip)
+{
+    m_statusLabel->setText(text);
+    m_statusLabel->setToolTip(tip);
+    m_statusLabel->setVisible(!text.isEmpty());
+}
+
+void ReaderPane::showShortcuts()
+{
+    if (!m_shortcuts) {
+        m_shortcuts = new QFrame(this, Qt::Popup);
+        m_shortcuts->setObjectName(QStringLiteral("readerShortcuts"));
+        m_shortcuts->setAttribute(Qt::WA_StyledBackground);
+        m_shortcuts->installEventFilter(this);
+        auto* columns = new QHBoxLayout(m_shortcuts);
+        columns->setContentsMargins(24, 20, 24, 22);
+        columns->setSpacing(36);
+        const auto section = [this](const QString& heading, const QList<QPair<QString, QString>>& keys) {
+            auto* box = new QWidget(m_shortcuts);
+            auto* grid = new QGridLayout(box);
+            grid->setContentsMargins(0, 0, 0, 0);
+            grid->setHorizontalSpacing(14);
+            grid->setVerticalSpacing(7);
+            auto* title = new QLabel(heading, box);
+            title->setObjectName(QStringLiteral("readerShortcutsHeading"));
+            grid->addWidget(title, 0, 0, 1, 2);
+            int row = 1;
+            for (const auto& [key, what] : keys) {
+                auto* keyLabel = new QLabel(key, box);
+                keyLabel->setObjectName(QStringLiteral("readerShortcutsKey"));
+                grid->addWidget(keyLabel, row, 0, Qt::AlignRight);
+                grid->addWidget(new QLabel(what, box), row, 1);
+                ++row;
+            }
+            grid->setRowStretch(row, 1);
+            return box;
+        };
+        const QString ctrl = QKeySequence(Qt::CTRL).toString(QKeySequence::NativeText);
+        columns->addWidget(section(tr("Reading"), {
+            {tr("Space"), tr("Next screen")},
+            {tr("Shift+Space"), tr("Previous screen")},
+            {QStringLiteral("/  %1F").arg(ctrl), tr("Find in paper")},
+            {QStringLiteral("%1+  %1−").arg(ctrl), tr("Zoom in, out")},
+            {ctrl + QStringLiteral("0"), tr("Fit to width")},
+            {QStringLiteral("["), tr("Contents and pages")},
+            {QStringLiteral("]"), tr("Side panel")},
+            {QStringLiteral("F"), tr("Focus mode")},
+            {QKeySequence(QKeySequence::FullScreen).toString(QKeySequence::NativeText), tr("Full screen")},
+        }));
+        columns->addWidget(section(tr("Tools"), {
+            {QStringLiteral("V"), tr("Select text")},
+            {QStringLiteral("H"), tr("Highlight")},
+            {QStringLiteral("U"), tr("Underline")},
+            {QStringLiteral("N"), tr("Pin a note")},
+            {QStringLiteral("P"), tr("Draw")},
+            {QStringLiteral("E"), tr("Erase")},
+            {tr("Esc"), tr("Back to Select")},
+        }));
+        columns->addWidget(section(tr("Marks and comments"), {
+            {QStringLiteral("C"), tr("Comment on the selection")},
+            {QStringLiteral("J  K"), tr("Next, previous comment")},
+            {tr("Delete"), tr("Delete the selected mark")},
+            {QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText), tr("Undo")},
+            {QKeySequence(QKeySequence::Redo).toString(QKeySequence::NativeText), tr("Redo")},
+            {QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText), tr("Copy the selection")},
+            {QStringLiteral("?"), tr("This list")},
+        }));
+    }
+    m_shortcuts->adjustSize();
+    const QPoint center = mapToGlobal(rect().center());
+    m_shortcuts->move(center - QPoint(m_shortcuts->width() / 2, m_shortcuts->height() / 2));
+    m_shortcuts->show();
+}
+
 void ReaderPane::positionOverlays()
 {
     if (!m_center)
@@ -749,6 +851,8 @@ void ReaderPane::positionOverlays()
     const int usable = m_center->width() - scrollbar;
     m_pill->adjustSize();
     m_pill->move((usable - m_pill->width()) / 2, m_center->height() - m_pill->height() - 18);
+    if (m_toast->isVisible())
+        m_toast->move((usable - m_toast->width()) / 2, m_pill->y() - m_toast->height() - 10);
     if (m_searchBar->isVisible()) {
         m_searchBar->adjustSize();
         m_searchBar->move(usable - m_searchBar->width() - 14, 12);
@@ -769,6 +873,9 @@ bool ReaderPane::eventFilter(QObject* watched, QEvent* event)
             QTimer::singleShot(0, this, &ReaderPane::restorePosition);
         if (m_popover->isVisible())
             showPopover();
+    } else if (watched == m_shortcuts && (event->type() == QEvent::KeyPress || event->type() == QEvent::MouseButtonPress)) {
+        m_shortcuts->hide();
+        return true;
     } else if (watched == m_pill && event->type() == QEvent::Leave) {
         m_pillTimer->start();
     } else if (watched == m_searchEdit && event->type() == QEvent::KeyPress) {
