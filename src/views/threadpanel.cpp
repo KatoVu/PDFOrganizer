@@ -250,7 +250,7 @@ ThreadPanel::ThreadPanel(AnnotationStore* store, Mode mode, QWidget* parent)
     m_composerQuote = new QLabel(m_composer);
     m_composerQuote->setObjectName(QStringLiteral("threadQuote"));
     m_composerQuote->setWordWrap(true);
-    m_composerEdit = editor(QString(), tr("Write a comment… type @ to cite another paper"), m_composer);
+    m_composerEdit = editor(QString(), tr("Write a comment… Markdown and $math$ work, @ cites a paper"), m_composer);
     m_composerEdit->setFixedHeight(84);
     auto* composerButtons = new QHBoxLayout;
     auto* hint = new QLabel(tr("Ctrl+Enter to post"), m_composer);
@@ -593,7 +593,7 @@ QWidget* ThreadPanel::buildCard(const Annotation& root, const QList<Annotation>&
 
     const QString draftKey = QStringLiteral("reply:") + root.clientId;
     const bool first = root.body.isEmpty() && replies.isEmpty();
-    auto* reply = editor(draftKey, first ? tr("Comment on this… type @ to cite a paper") : tr("Reply…"), card);
+    auto* reply = editor(draftKey, first ? tr("Comment on this… Markdown, $math$ and @papers work") : tr("Reply…"), card);
     reply->setPlainText(m_drafts.value(draftKey));
     connect(reply, &QPlainTextEdit::textChanged, this,
             [this, reply, draftKey] { m_drafts[draftKey] = reply->toPlainText(); });
@@ -769,10 +769,7 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
     } else if (!entry.body.isEmpty()) {
         auto* body = new WrapText(box);
         body->setObjectName(QStringLiteral("threadBody"));
-        if (entry.ai)
-            body->setMarkdown(entry.body);
-        else
-            body->setHtml(Mentions::html(entry.body, m_pathsBySlug));
+        body->setRichText(entry.body, m_pathsBySlug, !entry.ai);
         connect(body, &WrapText::linkActivated, this, [this](const QString& link) {
             if (link.startsWith(QLatin1String("paper:")))
                 emit paperRequested(QUrl::fromPercentEncoding(link.mid(6).toUtf8()));

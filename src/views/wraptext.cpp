@@ -1,4 +1,5 @@
 #include "wraptext.h"
+#include "utils/richtext.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QDesktopServices>
@@ -32,6 +33,29 @@ WrapText::WrapText(QWidget* parent)
         else
             emit linkActivated(url.toString());
     });
+}
+
+void WrapText::setRichText(const QString& text, const QHash<QString, QString>& pathsBySlug, bool hardBreaks)
+{
+    m_rich = text;
+    m_slugs = pathsBySlug;
+    m_hardBreaks = hardBreaks;
+    m_isRich = true;
+    renderRich();
+}
+
+void WrapText::renderRich()
+{
+    RichText::render(document(), m_rich, font(), palette().color(QPalette::Text), devicePixelRatioF(), m_slugs,
+                     m_hardBreaks);
+}
+
+void WrapText::changeEvent(QEvent* event)
+{
+    QTextBrowser::changeEvent(event);
+    // Math is drawn in the text colour, which a style sheet sets only once the widget is polished.
+    if (m_isRich && (event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange))
+        renderRich();
 }
 
 int WrapText::heightForWidth(int width) const

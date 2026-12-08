@@ -12,6 +12,9 @@ class WrapText : public QTextBrowser
 public:
     explicit WrapText(QWidget* parent = nullptr);
 
+    /// @p text as Markdown with LaTeX math; each @mention in @p pathsBySlug becomes a paper: link.
+    void setRichText(const QString& text, const QHash<QString, QString>& pathsBySlug = {}, bool hardBreaks = true);
+
     bool  hasHeightForWidth() const override { return true; }
     int   heightForWidth(int width) const override;
     QSize sizeHint() const override;
@@ -23,7 +26,14 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
+    void renderRich();
+
     mutable QHash<int, int> m_heights;
+    QString                 m_rich;
+    QHash<QString, QString> m_slugs;
+    bool                    m_hardBreaks = true;
+    bool                    m_isRich = false;
 };

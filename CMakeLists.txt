@@ -16,6 +16,8 @@ find_package(Qt6 REQUIRED COMPONENTS
     Core Widgets Sql Concurrent Network WebSockets Pdf
 )
 
+add_subdirectory(third_party/microtex)
+
 # ── Sources ───────────────────────────────────────────────────────────────────
 set(SOURCES
     src/main.cpp
@@ -65,6 +67,7 @@ set(SOURCES
     src/utils/updater.cpp
     src/utils/shortcuts.cpp
     src/utils/mentions.cpp
+    src/utils/richtext.cpp
     src/api/aiclient.cpp
     src/views/detailsection.cpp
     src/views/wraptext.cpp
@@ -113,6 +116,7 @@ set(HEADERS
     src/utils/updater.h
     src/utils/shortcuts.h
     src/utils/mentions.h
+    src/utils/richtext.h
     src/api/aiclient.h
     src/views/detailsection.h
     src/views/wraptext.h
@@ -188,6 +192,7 @@ target_link_libraries(PDFOrganizer PRIVATE
     Qt6::Network
     Qt6::WebSockets
     Qt6::Pdf
+    microtex
 )
 
 # ── Platform-specific ─────────────────────────────────────────────────────────
@@ -251,13 +256,15 @@ if(BUILD_DB_TEST)
         src/utils/searchfilterproxy.h
         src/utils/mentions.cpp
         src/utils/mentions.h
+        src/utils/richtext.cpp
+        src/utils/richtext.h
         src/api/aiclient.cpp
         src/api/aiclient.h
         src/utils/shortcuts.cpp
         src/utils/shortcuts.h
     )
     target_include_directories(database_test PRIVATE src)
-    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network)
+    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network microtex)
 endif()
 
 # ── Updater test ──────────────────────────────────────────────────────────────
