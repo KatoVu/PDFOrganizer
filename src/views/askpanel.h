@@ -50,6 +50,7 @@ private:
         QString text;    ///< what Gemini was asked, or its answer
         QString shown;   ///< the question as its bubble shows it
         bool    left = false;
+        QString comment;   ///< the comment or summary note it was left as
     };
 
     struct Thread

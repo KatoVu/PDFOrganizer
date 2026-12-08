@@ -118,6 +118,7 @@ void AnnotationStore::remove(const QString& clientId)
     Annotation a = get(clientId);
     if (!a.isValid())
         return;
+    qInfo("annotations: removing %s (%s, page %d)", qPrintable(clientId), qPrintable(a.kind), a.page);
     if (!m_replaying) {
         Step step{Step::Op::Remove, {a}, {}, {}};
         for (const Annotation& reply : forFile(a.fileUuid)) {
@@ -442,6 +443,8 @@ void AnnotationStore::store(const QString& fileUuid, const ApiNote& note, const 
         id = QStringLiteral("srv-%1").arg(note.id);
 
     if (note.deleted) {
+        if (get(id).isValid())
+            qInfo("annotations: %s was deleted on the server", qPrintable(id));
         m_db->removeAnnotation(id);
         return;
     }

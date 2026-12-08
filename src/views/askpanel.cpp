@@ -183,6 +183,26 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
 
     connect(m_noteButton, &QPushButton::clicked, this, &AskPanel::writeNote);
     connect(m_askButton, &QPushButton::clicked, this, [this] { ask(m_input->toPlainText().trimmed()); });
+    // An answer whose comment was deleted or undone can be left again.
+    connect(m_store, &AnnotationStore::changed, this, [this](const QString& uuid) {
+        if (uuid != m_uuid)
+            return;
+        for (Thread& t : m_threads) {
+            bool reopened = false;
+            for (Entry& e : t.entries) {
+                if (!e.left || e.comment.isEmpty())
+                    continue;
+                const Annotation note = m_store->get(e.comment);
+                if (note.isValid() && note.sync != Annotation::Sync::Delete)
+                    continue;
+                e.left = false;
+                e.comment.clear();
+                reopened = true;
+            }
+            if (reopened)
+                changed(t.id);
+        }
+    });
     connect(AiClient::instance(), &AiClient::settingsChanged, this, &AskPanel::refreshState);
     connect(AiClient::instance(), &AiClient::signedInChanged, this, &AskPanel::refreshState);
     connect(AiClient::instance(), &AiClient::started, this, [this](const QString& chat) {
@@ -649,9 +669,13 @@ void AskPanel::addAnswer(const Thread& t, int index)
     });
     connect(leave, &QPushButton::clicked, this, [this, id = t.id, index, asked] {
         Thread* t = thread(id);
-        if (!t || index >= t->entries.size() || leaveComment(*t, t->entries[index].text, asked).isEmpty())
+        if (!t || index >= t->entries.size())
+            return;
+        const QString comment = leaveComment(*t, t->entries[index].text, asked);
+        if (comment.isEmpty())
             return;
         t->entries[index].left = true;
+        t->entries[index].comment = comment;
         changed(id);
     });
 }
