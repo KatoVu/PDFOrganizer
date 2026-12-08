@@ -1,12 +1,17 @@
 #pragma once
 #include <QDialog>
+#include <QHash>
+#include <QKeySequence>
 #include <QString>
 
 class DatabaseManager;
 class QCheckBox;
 class QComboBox;
+class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
+class QTabWidget;
+class QTreeWidget;
 
 /**
  * @brief Settings dialog for user preferences (view mode, theme, account).
@@ -20,7 +25,10 @@ class SettingsDialog : public QDialog
     Q_OBJECT
 
 public:
+    enum class Page { General, Shortcuts };
+
     explicit SettingsDialog(DatabaseManager* db, QWidget* parent = nullptr);
+    void showPage(Page page);
 
 signals:
     void darkModeChanged(bool enabled);
@@ -37,6 +45,9 @@ private slots:
 private:
     void buildUi();
     void loadSettings();
+    QWidget* buildShortcutsPage();
+    void setShortcut(const QString& id, const QKeySequence& key);
+    void refreshShortcutTree();
 
     DatabaseManager* m_db;
     QCheckBox*  m_darkModeCheck     = nullptr;
@@ -47,4 +58,10 @@ private:
     QLabel*     m_accountLabel      = nullptr;
     QCheckBox*  m_staySignedInCheck = nullptr;
     QString     m_originalServer;
+    QTabWidget* m_pages = nullptr;
+    QTreeWidget* m_shortcutTree = nullptr;
+    QKeySequenceEdit* m_shortcutEdit = nullptr;
+    QLabel*     m_shortcutLabel = nullptr;
+    QLabel*     m_shortcutNotice = nullptr;
+    QHash<QString, QKeySequence> m_keys;
 };

@@ -7,20 +7,32 @@
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QLabel>
+#include <QHeaderView>
+#include <QKeySequenceEdit>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QTreeWidget>
+
+#include "utils/shortcuts.h"
 
 SettingsDialog::SettingsDialog(DatabaseManager* db, QWidget* parent)
     : QDialog(parent), m_db(db)
 {
     setWindowTitle(QStringLiteral("Settings"));
-    setMinimumWidth(380);
+    setMinimumWidth(520);
     buildUi();
     loadSettings();
 }
 
 void SettingsDialog::buildUi()
 {
-    auto* root = new QVBoxLayout(this);
+    auto* outer = new QVBoxLayout(this);
+    m_pages = new QTabWidget(this);
+    m_pages->setObjectName(QStringLiteral("settingsPages"));
+    outer->addWidget(m_pages);
+    auto* general = new QWidget(m_pages);
+    auto* root = new QVBoxLayout(general);
 
     // ── Appearance ────────────────────────────────────────────────────────────
     auto* appearGrp = new QGroupBox(QStringLiteral("Appearance"), this);
@@ -69,12 +81,168 @@ void SettingsDialog::buildUi()
 
     root->addWidget(accountGrp);
     root->addStretch();
+    m_pages->addTab(general, QStringLiteral("General"));
+    m_pages->addTab(buildShortcutsPage(), QStringLiteral("Shortcuts"));
 
     auto* buttons = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    root->addWidget(buttons);
+    outer->addWidget(buttons);
+}
+
+void SettingsDialog::showPage(Page page)
+{
+    m_pages->setCurrentIndex(int(page));
+}
+
+QWidget* SettingsDialog::buildShortcutsPage()
+{
+    auto* page = new QWidget(m_pages);
+    auto* layout = new QVBoxLayout(page);
+    layout->setSpacing(8);
+
+    auto* filter = new QLineEdit(page);
+    filter->setPlaceholderText(QStringLiteral("Filter by action or key"));
+    filter->setClearButtonEnabled(true);
+    layout->addWidget(filter);
+
+    m_shortcutTree = new QTreeWidget(page);
+    m_shortcutTree->setObjectName(QStringLiteral("shortcutTree"));
+    m_shortcutTree->setColumnCount(2);
+    m_shortcutTree->setHeaderLabels({QStringLiteral("Action"), QStringLiteral("Shortcut")});
+    m_shortcutTree->setRootIsDecorated(false);
+    m_shortcutTree->setUniformRowHeights(true);
+    m_shortcutTree->setMinimumHeight(320);
+    m_shortcutTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_shortcutTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_shortcutTree->header()->setStretchLastSection(false);
+    QTreeWidgetItem* section = nullptr;
+    for (const Shortcuts::Entry& entry : Shortcuts::entries()) {
+        m_keys.insert(entry.id, Shortcuts::key(entry.id));
+        if (!section || section->text(0) != entry.section) {
+            section = new QTreeWidgetItem(m_shortcutTree, {entry.section});
+            section->setFlags(Qt::ItemIsEnabled);
+            QFont bold = section->font(0);
+            bold.setBold(true);
+            section->setFont(0, bold);
+            section->setFirstColumnSpanned(true);
+        }
+        auto* item = new QTreeWidgetItem(section, {entry.label});
+        item->setData(0, Qt::UserRole, entry.id);
+    }
+    m_shortcutTree->expandAll();
+    layout->addWidget(m_shortcutTree, 1);
+
+    auto* editRow = new QHBoxLayout;
+    m_shortcutLabel = new QLabel(QStringLiteral("Select an action to change its key."), page);
+    m_shortcutEdit = new QKeySequenceEdit(page);
+    m_shortcutEdit->setMaximumSequenceLength(1);
+    m_shortcutEdit->setEnabled(false);
+    m_shortcutEdit->setMinimumWidth(150);
+    auto* clear = new QPushButton(QStringLiteral("None"), page);
+    clear->setToolTip(QStringLiteral("Leave this action without a key"));
+    auto* reset = new QPushButton(QStringLiteral("Default"), page);
+    reset->setToolTip(QStringLiteral("Put back the key it came with"));
+    editRow->addWidget(m_shortcutLabel, 1);
+    editRow->addWidget(m_shortcutEdit);
+    editRow->addWidget(clear);
+    editRow->addWidget(reset);
+    layout->addLayout(editRow);
+
+    m_shortcutNotice = new QLabel(page);
+    m_shortcutNotice->setObjectName(QStringLiteral("settingsNote"));
+    m_shortcutNotice->setWordWrap(true);
+    m_shortcutNotice->hide();
+    layout->addWidget(m_shortcutNotice);
+
+    auto* resetAll = new QPushButton(QStringLiteral("Restore All Defaults"), page);
+    layout->addWidget(resetAll, 0, Qt::AlignLeft);
+
+    const auto selectedId = [this] {
+        QTreeWidgetItem* item = m_shortcutTree->currentItem();
+        return item ? item->data(0, Qt::UserRole).toString() : QString();
+    };
+    connect(m_shortcutTree, &QTreeWidget::currentItemChanged, this, [this, selectedId, clear, reset] {
+        const QString id = selectedId();
+        m_shortcutEdit->setEnabled(!id.isEmpty());
+        clear->setEnabled(!id.isEmpty());
+        reset->setEnabled(!id.isEmpty());
+        const QSignalBlocker block(m_shortcutEdit);
+        m_shortcutEdit->setKeySequence(id.isEmpty() ? QKeySequence() : m_keys.value(id));
+        m_shortcutLabel->setText(id.isEmpty() ? QStringLiteral("Select an action to change its key.")
+                                              : QStringLiteral("Key for “%1”").arg(Shortcuts::label(id)));
+    });
+    connect(m_shortcutTree, &QTreeWidget::itemActivated, this, [this] { m_shortcutEdit->setFocus(); });
+    connect(m_shortcutEdit, &QKeySequenceEdit::editingFinished, this,
+            [this, selectedId] { setShortcut(selectedId(), m_shortcutEdit->keySequence()); });
+    connect(clear, &QPushButton::clicked, this, [this, selectedId] { setShortcut(selectedId(), {}); });
+    connect(reset, &QPushButton::clicked, this,
+            [this, selectedId] { setShortcut(selectedId(), Shortcuts::defaultKey(selectedId())); });
+    connect(resetAll, &QPushButton::clicked, this, [this] {
+        for (const Shortcuts::Entry& entry : Shortcuts::entries())
+            m_keys.insert(entry.id, entry.fallback);
+        m_shortcutNotice->hide();
+        refreshShortcutTree();
+    });
+    connect(filter, &QLineEdit::textChanged, this, [this](const QString& text) {
+        for (int i = 0; i < m_shortcutTree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* group = m_shortcutTree->topLevelItem(i);
+            int shown = 0;
+            for (int j = 0; j < group->childCount(); ++j) {
+                QTreeWidgetItem* item = group->child(j);
+                const bool match = text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive)
+                                   || item->text(1).contains(text, Qt::CaseInsensitive);
+                item->setHidden(!match);
+                shown += match ? 1 : 0;
+            }
+            group->setHidden(shown == 0);
+        }
+    });
+    refreshShortcutTree();
+    clear->setEnabled(false);
+    reset->setEnabled(false);
+    return page;
+}
+
+void SettingsDialog::setShortcut(const QString& id, const QKeySequence& key)
+{
+    if (id.isEmpty())
+        return;
+    m_keys.insert(id, key);
+    QStringList moved;
+    for (const QString& other : Shortcuts::conflicts(m_keys)) {
+        if (other != id && m_keys.value(other) == key) {
+            m_keys.insert(other, QKeySequence());
+            moved << QStringLiteral("“%1”").arg(Shortcuts::label(other));
+        }
+    }
+    m_shortcutNotice->setText(QStringLiteral("%1 was on %2, which now has no key.")
+                                  .arg(key.toString(QKeySequence::NativeText), moved.join(QStringLiteral(", "))));
+    m_shortcutNotice->setVisible(!moved.isEmpty());
+    const QSignalBlocker block(m_shortcutEdit);
+    m_shortcutEdit->setKeySequence(key);
+    refreshShortcutTree();
+}
+
+void SettingsDialog::refreshShortcutTree()
+{
+    for (int i = 0; i < m_shortcutTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* group = m_shortcutTree->topLevelItem(i);
+        for (int j = 0; j < group->childCount(); ++j) {
+            QTreeWidgetItem* item = group->child(j);
+            const QString id = item->data(0, Qt::UserRole).toString();
+            const QKeySequence key = m_keys.value(id);
+            item->setText(1, key.isEmpty() ? QStringLiteral("—") : key.toString(QKeySequence::NativeText));
+            QFont font = item->font(1);
+            font.setItalic(key != Shortcuts::defaultKey(id));
+            item->setFont(1, font);
+            item->setToolTip(1, key == Shortcuts::defaultKey(id)
+                                    ? QString()
+                                    : QStringLiteral("Changed from %1")
+                                          .arg(Shortcuts::defaultKey(id).toString(QKeySequence::NativeText)));
+        }
+    }
 }
 
 void SettingsDialog::loadSettings()
@@ -128,6 +296,7 @@ void SettingsDialog::accept()
     m_db->setSetting(QStringLiteral("serverUrl"), server);
 
     emit darkModeChanged(dark);
+    Shortcuts::apply(m_keys);
 
     // A different server means different accounts, groups and file ids, so the
     // cached remote ids and the saved session must not carry over.

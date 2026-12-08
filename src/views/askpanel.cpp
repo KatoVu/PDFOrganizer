@@ -218,7 +218,7 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
         showSummary({});
 
     pane->addSurface(this, ReaderPane::SurfaceKind::Side, ReaderStyle::Icon::Sparkle, tr("Ask AI"),
-                     QKeySequence(Qt::Key_A));
+                     QStringLiteral("reader.ask"));
     pane->addPopoverAction(ReaderPane::ExplainSlot, tr("Explain"), [this] {
         PageView* view = m_pane->view();
         explain(view->selectedText(), view->selectionPage(), view->selectionShapes());

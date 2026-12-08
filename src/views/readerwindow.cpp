@@ -1,5 +1,6 @@
 #include "readerwindow.h"
 
+#include "utils/shortcuts.h"
 #include "views/readerpane.h"
 #include "views/readerstyle.h"
 
@@ -66,15 +67,11 @@ ReaderWindow::ReaderWindow(DatabaseManager* db, QWidget* parent)
         emit currentPaneChanged(pane);
     });
 
-    auto* fullScreen = new QShortcut(QKeySequence::FullScreen, this);
-    connect(fullScreen, &QShortcut::activated, this,
-            [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
-
-    auto* openShortcut = new QShortcut(QKeySequence::Open, this);
-    connect(openShortcut, &QShortcut::activated, this, &ReaderWindow::chooseFiles);
-
-    auto* closeShortcut = new QShortcut(QKeySequence::Close, this);
-    connect(closeShortcut, &QShortcut::activated, this, [this] { closeTab(m_tabs->currentIndex()); });
+    Shortcuts::bind(this, QStringLiteral("reader.fullScreen"),
+                    [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); }, Qt::WindowShortcut);
+    Shortcuts::bind(this, QStringLiteral("reader.open"), [this] { chooseFiles(); }, Qt::WindowShortcut);
+    Shortcuts::bind(this, QStringLiteral("reader.closeTab"), [this] { closeTab(m_tabs->currentIndex()); },
+                    Qt::WindowShortcut);
     auto* nextShortcut = new QShortcut(QKeySequence::NextChild, this);
     connect(nextShortcut, &QShortcut::activated, this, [this] {
         if (m_tabs->count() > 1)
@@ -229,7 +226,7 @@ QWidget* ReaderWindow::buildStart()
     auto* buttons = new QHBoxLayout;
     auto* openButton = new QPushButton(ReaderStyle::icon(ReaderStyle::Icon::Open), tr("Open PDF…"), column);
     openButton->setObjectName(QStringLiteral("readerStartOpen"));
-    openButton->setToolTip(QKeySequence(QKeySequence::Open).toString(QKeySequence::NativeText));
+    Shortcuts::tip(openButton, tr("Open a PDF"), QStringLiteral("reader.open"));
     openButton->setCursor(Qt::PointingHandCursor);
     connect(openButton, &QPushButton::clicked, this, &ReaderWindow::chooseFiles);
     auto* library = new QPushButton(tr("Library"), column);

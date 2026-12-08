@@ -188,6 +188,24 @@ bool DatabaseManager::createSchema()
             )
         )"),
 
+        // Where the reader left any PDF, in the library or opened on its own.
+        QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS reading_positions (
+                path TEXT PRIMARY KEY,
+                page INTEGER NOT NULL DEFAULT 0,
+                zoom REAL NOT NULL DEFAULT 0
+            )
+        )"),
+        QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS bookmarks (
+                path       TEXT NOT NULL,
+                page       INTEGER NOT NULL,
+                title      TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (path, page)
+            )
+        )"),
+
         // Which backend group holds the PDFs of a directory. One row per
         // directory that holds a PDF directly — subdirectories get their own
         // rows and their own groups — created the first time one is scanned.
@@ -566,17 +584,22 @@ bool DatabaseManager::updateLastOpened(const QString& filePath, const QDateTime&
 DatabaseManager::ReadingPosition DatabaseManager::readingPosition(const QString& filePath) const
 {
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("SELECT last_page, zoom FROM pdf_files WHERE path = :p"));
+    q.prepare(QStringLiteral("SELECT page, zoom FROM reading_positions WHERE path = :p"));
     q.bindValue(QStringLiteral(":p"), filePath);
-    if (!q.exec() || !q.next())
-        return {};
-    return {q.value(0).toInt(), q.value(1).toDouble()};
+    if (q.exec() && q.next())
+        return {q.value(0).toInt(), q.value(1).toDouble(), true};
+    // Positions saved before reading_positions existed.
+    q.prepare(QStringLiteral("SELECT last_page, zoom FROM pdf_files WHERE path = :p AND (last_page > 0 OR zoom > 0)"));
+    q.bindValue(QStringLiteral(":p"), filePath);
+    if (q.exec() && q.next())
+        return {q.value(0).toInt(), q.value(1).toDouble(), true};
+    return {};
 }
 
 bool DatabaseManager::saveReadingPosition(const QString& filePath, const ReadingPosition& position)
 {
     QSqlQuery q(m_db);
-    q.prepare(QStringLiteral("UPDATE pdf_files SET last_page = :page, zoom = :zoom WHERE path = :p"));
+    q.prepare(QStringLiteral("INSERT OR REPLACE INTO reading_positions (path, page, zoom) VALUES (:p, :page, :zoom)"));
     q.bindValue(QStringLiteral(":page"), position.page);
     q.bindValue(QStringLiteral(":zoom"), position.zoom);
     q.bindValue(QStringLiteral(":p"), filePath);

@@ -63,6 +63,7 @@ set(SOURCES
     src/utils/thumbnailgenerator.cpp
     src/utils/searchfilterproxy.cpp
     src/utils/updater.cpp
+    src/utils/shortcuts.cpp
 
     resources/resources.qrc
 )
@@ -106,6 +107,7 @@ set(HEADERS
     src/utils/thumbnailgenerator.h
     src/utils/searchfilterproxy.h
     src/utils/updater.h
+    src/utils/shortcuts.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────
@@ -239,9 +241,11 @@ if(BUILD_DB_TEST)
         src/utils/paperids.cpp
         src/utils/searchfilterproxy.cpp
         src/utils/searchfilterproxy.h
+        src/utils/shortcuts.cpp
+        src/utils/shortcuts.h
     )
     target_include_directories(database_test PRIVATE src)
-    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)
+    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql)
 endif()
 
 # ── Updater test ──────────────────────────────────────────────────────────────

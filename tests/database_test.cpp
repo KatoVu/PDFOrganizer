@@ -10,8 +10,10 @@
 #include "models/pdfmodel.h"
 #include "utils/paperids.h"
 #include "utils/searchfilterproxy.h"
+#include "utils/shortcuts.h"
 
-#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -29,8 +31,14 @@ static void check(bool condition, const QString& what)
 
 int main(int argc, char** argv)
 {
-    QCoreApplication app(argc, argv);
+    // Standard key bindings come from the platform theme, so the shortcut checks need a GUI app.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
     QTemporaryDir dir;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("PDFOrganizerTest"));
     DatabaseManager db;
     if (!db.open(dir.filePath(QStringLiteral("test.db")))) {
         out << "cannot open database" << Qt::endl;
@@ -86,6 +94,11 @@ int main(int argc, char** argv)
     db.saveReadingPosition(path, {12, 1.5});
     check(db.readingPosition(path).page == 12 && db.readingPosition(path).zoom == 1.5,
           "the reader position is kept");
+    const QString loose = QStringLiteral("/downloads/loose.pdf");
+    check(!db.readingPosition(loose).saved, "a PDF never opened has no saved position");
+    db.saveReadingPosition(loose, {3, 0});
+    check(db.readingPosition(loose).saved && db.readingPosition(loose).page == 3,
+          "a PDF outside the library keeps its position too");
 
     // ── Annotations ──────────────────────────────────────────────────────────
     Annotation mark;
@@ -246,6 +259,24 @@ int main(int argc, char** argv)
         check(PdfModel::relativeDate({}) == QStringLiteral("—")
                   && PdfModel::relativeDate(QDateTime::currentDateTime().addDays(-1)) == QStringLiteral("Yesterday"),
               "opened dates read as relative days");
+    }
+
+    // ── Shortcuts ────────────────────────────────────────────────────────────
+    {
+        const auto keyOf = [](const char* id) { return Shortcuts::key(QString::fromLatin1(id)); };
+        check(keyOf("tool.highlight") == QKeySequence(Qt::Key_H), "highlight starts on H");
+        check(Shortcuts::conflicts({}).isEmpty(), "no two default keys clash in one window");
+        const QStringList clash = Shortcuts::conflicts({{QStringLiteral("tool.pen"), QKeySequence(Qt::Key_H)}});
+        check(clash.contains(QStringLiteral("tool.pen")) && clash.contains(QStringLiteral("tool.highlight")),
+              "giving Draw the Highlight key is a clash");
+        check(Shortcuts::conflicts({{QStringLiteral("library.list"), QKeySequence(Qt::Key_Slash)}}).isEmpty(),
+              "the library and the reader may share a key");
+        Shortcuts::apply({{QStringLiteral("tool.pen"), QKeySequence(Qt::Key_D)}});
+        check(keyOf("tool.pen") == QKeySequence(Qt::Key_D), "a changed key is kept");
+        Shortcuts::apply({{QStringLiteral("tool.pen"), QKeySequence(Qt::Key_P)}});
+        check(!QSettings().contains(QStringLiteral("shortcuts/tool.pen")), "a key set back to its default is forgotten");
+        Shortcuts::apply({{QStringLiteral("tool.pen"), QKeySequence()}});
+        check(keyOf("tool.pen").isEmpty(), "an action can have no key");
     }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;

@@ -2,6 +2,7 @@
 
 #include "database/databasemanager.h"
 #include "utils/pdfopener.h"
+#include "utils/shortcuts.h"
 #include "views/readerstyle.h"
 
 #include <QApplication>
@@ -162,8 +163,9 @@ ReaderPane::~ReaderPane()
 void ReaderPane::savePosition()
 {
     if (isLoaded() && !m_restorePending) {
-        m_db->saveReadingPosition(m_filePath,
-                                  {m_view->currentPage(), m_view->fitsWidth() ? 0.0 : m_view->zoom()});
+        const qreal zoom = m_view->fitsWidth() ? 0.0 : m_view->zoom();
+        m_db->saveReadingPosition(m_filePath, {m_view->currentPage(), zoom});
+        QSettings().setValue(QStringLiteral("reader/zoom"), zoom);
     }
 }
 
@@ -222,8 +224,9 @@ void ReaderPane::restorePosition()
     if (!isLoaded())
         return;
     const DatabaseManager::ReadingPosition position = m_db->readingPosition(m_filePath);
-    if (position.zoom > 0)
-        m_view->setZoom(position.zoom);
+    const qreal zoom = position.saved ? position.zoom : QSettings().value(QStringLiteral("reader/zoom"), 0.0).toReal();
+    if (zoom > 0)
+        m_view->setZoom(zoom);
     if (position.page > 0)
         m_view->goToPage(position.page);
     updatePageLabel();
@@ -239,7 +242,8 @@ QWidget* ReaderPane::buildStrip()
     layout->setContentsMargins(8, 4, 8, 4);
     layout->setSpacing(4);
 
-    m_leftToggle = iconButton(Icon::PanelLeft, tr("Outline and pages  ["), QStringLiteral("readerStripButton"), m_strip);
+    m_leftToggle = iconButton(Icon::PanelLeft, {}, QStringLiteral("readerStripButton"), m_strip);
+    Shortcuts::tip(m_leftToggle, tr("Contents and pages"), QStringLiteral("reader.outline"));
     m_leftToggle->setCheckable(true);
     connect(m_leftToggle, &QToolButton::clicked, this, &ReaderPane::toggleLeftDrawer);
     layout->addWidget(m_leftToggle);
@@ -266,27 +270,31 @@ QWidget* ReaderPane::buildStrip()
     layout->addWidget(m_pageLabel);
     layout->addSpacing(4);
 
-    auto* search = iconButton(Icon::Search, tr("Find in paper  /"), QStringLiteral("readerStripButton"), m_strip);
+    auto* search = iconButton(Icon::Search, {}, QStringLiteral("readerStripButton"), m_strip);
+    Shortcuts::tip(search, tr("Find in paper"), QStringLiteral("reader.find"));
     connect(search, &QToolButton::clicked, this, &ReaderPane::openSearch);
     layout->addWidget(search);
 
     auto* more = iconButton(Icon::More, tr("More"), QStringLiteral("readerStripButton"), m_strip);
     more->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(more);
-    menu->addAction(tr("Open another PDF…"), QKeySequence::Open, this, &ReaderPane::openFileRequested);
+    const auto listed = [menu](QAction* action, const QString& id) {
+        // The keys are listed for discovery; the pane's own shortcuts handle them.
+        action->setShortcutContext(Qt::WidgetShortcut);
+        action->setShortcut(Shortcuts::key(id));
+        connect(Shortcuts::instance(), &Shortcuts::changed, action, [action, id] { action->setShortcut(Shortcuts::key(id)); });
+    };
+    listed(menu->addAction(tr("Open another PDF…"), this, &ReaderPane::openFileRequested), QStringLiteral("reader.open"));
     menu->addAction(tr("Library"), this, &ReaderPane::libraryRequested);
     menu->addSeparator();
     menu->addAction(tr("Open in system viewer"), this, [this] { PdfOpener::open(m_filePath); });
     menu->addAction(tr("Show in folder"), this, [this] { PdfOpener::reveal(m_filePath); });
     menu->addSeparator();
-    menu->addAction(tr("Keyboard shortcuts"), QKeySequence(Qt::Key_Question), this, [this] { showShortcuts(); });
-    menu->addAction(tr("Focus mode"), QKeySequence(Qt::Key_F), this, [this] { setFocusMode(!m_focusMode); });
-    menu->addAction(tr("Full screen"), QKeySequence::FullScreen, this, [this] {
+    listed(menu->addAction(tr("Keyboard shortcuts"), this, [this] { showShortcuts(); }), QStringLiteral("reader.help"));
+    listed(menu->addAction(tr("Focus mode"), this, [this] { setFocusMode(!m_focusMode); }), QStringLiteral("reader.focus"));
+    listed(menu->addAction(tr("Full screen"), this, [this] {
         window()->setWindowState(window()->windowState() ^ Qt::WindowFullScreen);
-    });
-    // The keys are listed for discovery; the pane's own shortcuts handle them.
-    for (QAction* action : menu->actions())
-        action->setShortcutContext(Qt::WidgetShortcut);
+    }), QStringLiteral("reader.fullScreen"));
     m_surfaceButtons = new QHBoxLayout;
     m_surfaceButtons->setSpacing(2);
     layout->addLayout(m_surfaceButtons);
@@ -383,17 +391,19 @@ void ReaderPane::buildPill(QWidget* host)
     const struct {
         PageView::Tool tool;
         Icon icon;
-        QString tip;
+        QString label;
+        QString id;
     } tools[] = {
-        {PageView::Tool::Select, Icon::Select, tr("Select text  V")},
-        {PageView::Tool::Highlight, Icon::Highlight, tr("Highlight  H")},
-        {PageView::Tool::Underline, Icon::Underline, tr("Underline  U")},
-        {PageView::Tool::Note, Icon::Note, tr("Pin a note  N")},
-        {PageView::Tool::Pen, Icon::Pen, tr("Draw  P")},
-        {PageView::Tool::Eraser, Icon::Eraser, tr("Erase your drawings and marks  E")},
+        {PageView::Tool::Select, Icon::Select, tr("Select text"), QStringLiteral("tool.select")},
+        {PageView::Tool::Highlight, Icon::Highlight, tr("Highlight"), QStringLiteral("tool.highlight")},
+        {PageView::Tool::Underline, Icon::Underline, tr("Underline"), QStringLiteral("tool.underline")},
+        {PageView::Tool::Note, Icon::Note, tr("Pin a note"), QStringLiteral("tool.note")},
+        {PageView::Tool::Pen, Icon::Pen, tr("Draw"), QStringLiteral("tool.pen")},
+        {PageView::Tool::Eraser, Icon::Eraser, tr("Erase your drawings and marks"), QStringLiteral("tool.eraser")},
     };
     for (const auto& entry : tools) {
-        QToolButton* button = iconButton(entry.icon, entry.tip, QStringLiteral("readerPillButton"), m_pill);
+        QToolButton* button = iconButton(entry.icon, {}, QStringLiteral("readerPillButton"), m_pill);
+        Shortcuts::tip(button, entry.label, entry.id);
         button->setCheckable(true);
         button->setChecked(entry.tool == PageView::Tool::Select);
         const PageView::Tool tool = entry.tool;
@@ -409,17 +419,19 @@ void ReaderPane::buildPill(QWidget* host)
     layout->addWidget(divider);
     layout->addSpacing(4);
 
-    QToolButton* zoomOut = iconButton(Icon::ZoomOut, tr("Zoom out  Ctrl+-"), QStringLiteral("readerPillButton"), m_pill);
+    QToolButton* zoomOut = iconButton(Icon::ZoomOut, {}, QStringLiteral("readerPillButton"), m_pill);
+    Shortcuts::tip(zoomOut, tr("Zoom out"), QStringLiteral("reader.zoomOut"));
     connect(zoomOut, &QToolButton::clicked, this, [this] { m_view->zoomBy(1 / 1.2); });
     layout->addWidget(zoomOut);
     m_zoomLabel = new QToolButton(m_pill);
     m_zoomLabel->setObjectName(QStringLiteral("readerZoomLabel"));
-    m_zoomLabel->setToolTip(tr("Fit to width  Ctrl+0"));
+    Shortcuts::tip(m_zoomLabel, tr("Fit to width"), QStringLiteral("reader.fitWidth"));
     m_zoomLabel->setCursor(Qt::PointingHandCursor);
     m_zoomLabel->setFocusPolicy(Qt::NoFocus);
     connect(m_zoomLabel, &QToolButton::clicked, this, [this] { m_view->fitWidth(); });
     layout->addWidget(m_zoomLabel);
-    QToolButton* zoomIn = iconButton(Icon::ZoomIn, tr("Zoom in  Ctrl++"), QStringLiteral("readerPillButton"), m_pill);
+    QToolButton* zoomIn = iconButton(Icon::ZoomIn, {}, QStringLiteral("readerPillButton"), m_pill);
+    Shortcuts::tip(zoomIn, tr("Zoom in"), QStringLiteral("reader.zoomIn"));
     connect(zoomIn, &QToolButton::clicked, this, [this] { m_view->zoomBy(1.2); });
     layout->addWidget(zoomIn);
 
@@ -540,13 +552,14 @@ void ReaderPane::buildSearch(QWidget* host)
     m_searchCount = new QLabel(m_searchBar);
     m_searchCount->setObjectName(QStringLiteral("readerSearchCount"));
     layout->addWidget(m_searchCount);
-    QToolButton* previous = iconButton(Icon::Up, tr("Previous  Shift+Enter"), QStringLiteral("readerStripButton"), m_searchBar);
+    QToolButton* previous = iconButton(Icon::Up, Shortcuts::tipText(tr("Previous"), QKeySequence(Qt::SHIFT | Qt::Key_Return)), QStringLiteral("readerStripButton"), m_searchBar);
     connect(previous, &QToolButton::clicked, this, [this] { stepSearch(-1); });
     layout->addWidget(previous);
-    QToolButton* next = iconButton(Icon::Down, tr("Next  Enter"), QStringLiteral("readerStripButton"), m_searchBar);
+    QToolButton* next = iconButton(Icon::Down, Shortcuts::tipText(tr("Next"), QKeySequence(Qt::Key_Return)), QStringLiteral("readerStripButton"), m_searchBar);
     connect(next, &QToolButton::clicked, this, [this] { stepSearch(1); });
     layout->addWidget(next);
-    QToolButton* close = iconButton(Icon::Close, tr("Close  Esc"), QStringLiteral("readerStripButton"), m_searchBar);
+    QToolButton* close = iconButton(Icon::Close, Shortcuts::tipText(tr("Close"), QKeySequence(Qt::Key_Escape)),
+                                    QStringLiteral("readerStripButton"), m_searchBar);
     connect(close, &QToolButton::clicked, this, &ReaderPane::closeSearch);
     layout->addWidget(close);
     m_searchBar->hide();
@@ -630,30 +643,31 @@ void ReaderPane::updateSearchCount()
 
 void ReaderPane::installShortcuts()
 {
-    const auto bind = [this](const QKeySequence& keys, auto&& fn) {
+    const auto fixed = [this](const QKeySequence& keys, auto&& fn) {
         auto* shortcut = new QShortcut(keys, this);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(shortcut, &QShortcut::activated, this, fn);
     };
-    bind(QKeySequence::Find, [this] { openSearch(); });
-    bind(QKeySequence(Qt::Key_Slash), [this] { openSearch(); });
-    bind(QKeySequence::FindNext, [this] { stepSearch(1); });
-    bind(QKeySequence::FindPrevious, [this] { stepSearch(-1); });
-    bind(QKeySequence(Qt::Key_V), [this] { setTool(PageView::Tool::Select); });
-    bind(QKeySequence(Qt::Key_H), [this] { setTool(PageView::Tool::Highlight); });
-    bind(QKeySequence(Qt::Key_U), [this] { setTool(PageView::Tool::Underline); });
-    bind(QKeySequence(Qt::Key_N), [this] { setTool(PageView::Tool::Note); });
-    bind(QKeySequence(Qt::Key_P), [this] { setTool(PageView::Tool::Pen); });
-    bind(QKeySequence(Qt::Key_E), [this] { setTool(PageView::Tool::Eraser); });
-    bind(QKeySequence(Qt::Key_Question), [this] { showShortcuts(); });
-    bind(QKeySequence::HelpContents, [this] { showShortcuts(); });
-    bind(QKeySequence(Qt::Key_BracketLeft), [this] { toggleLeftDrawer(); });
-    bind(QKeySequence(Qt::Key_F), [this] { setFocusMode(!m_focusMode); });
-    bind(QKeySequence::ZoomIn, [this] { m_view->zoomBy(1.2); });
-    bind(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomBy(1.2); });
-    bind(QKeySequence::ZoomOut, [this] { m_view->zoomBy(1 / 1.2); });
-    bind(QKeySequence(Qt::CTRL | Qt::Key_0), [this] { m_view->fitWidth(); });
-    bind(QKeySequence(Qt::Key_Escape), [this] {
+    const auto bind = [this](const QString& id, std::function<void()> fn) { Shortcuts::bind(this, id, std::move(fn)); };
+    fixed(QKeySequence::Find, [this] { openSearch(); });
+    bind(QStringLiteral("reader.find"), [this] { openSearch(); });
+    fixed(QKeySequence::FindNext, [this] { stepSearch(1); });
+    fixed(QKeySequence::FindPrevious, [this] { stepSearch(-1); });
+    bind(QStringLiteral("tool.select"), [this] { setTool(PageView::Tool::Select); });
+    bind(QStringLiteral("tool.highlight"), [this] { setTool(PageView::Tool::Highlight); });
+    bind(QStringLiteral("tool.underline"), [this] { setTool(PageView::Tool::Underline); });
+    bind(QStringLiteral("tool.note"), [this] { setTool(PageView::Tool::Note); });
+    bind(QStringLiteral("tool.pen"), [this] { setTool(PageView::Tool::Pen); });
+    bind(QStringLiteral("tool.eraser"), [this] { setTool(PageView::Tool::Eraser); });
+    bind(QStringLiteral("reader.help"), [this] { showShortcuts(); });
+    fixed(QKeySequence::HelpContents, [this] { showShortcuts(); });
+    bind(QStringLiteral("reader.outline"), [this] { toggleLeftDrawer(); });
+    bind(QStringLiteral("reader.focus"), [this] { setFocusMode(!m_focusMode); });
+    bind(QStringLiteral("reader.zoomIn"), [this] { m_view->zoomBy(1.2); });
+    fixed(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomBy(1.2); });
+    bind(QStringLiteral("reader.zoomOut"), [this] { m_view->zoomBy(1 / 1.2); });
+    bind(QStringLiteral("reader.fitWidth"), [this] { m_view->fitWidth(); });
+    fixed(QKeySequence(Qt::Key_Escape), [this] {
         if (m_popover->isVisible())
             m_view->clearSelection();
         else if (m_view->tool() != PageView::Tool::Select)
@@ -701,11 +715,12 @@ void ReaderPane::toggleLeftDrawer()
 }
 
 void ReaderPane::addSurface(QWidget* widget, SurfaceKind kind, Icon icon, const QString& name,
-                            const QKeySequence& key)
+                            const QString& shortcutId)
 {
     Surface surface{widget, kind, nullptr, nullptr, name};
-    const QString keyText = key.isEmpty() ? QString() : QStringLiteral("  ") + key.toString(QKeySequence::NativeText);
-    surface.button = iconButton(icon, name + keyText, QStringLiteral("readerStripButton"), m_strip);
+    surface.button = iconButton(icon, name, QStringLiteral("readerStripButton"), m_strip);
+    if (!shortcutId.isEmpty())
+        Shortcuts::tip(surface.button, name, shortcutId);
     surface.button->setCheckable(kind == SurfaceKind::Side);
     m_surfaceButtons->insertWidget(0, surface.button);
 
@@ -751,11 +766,8 @@ void ReaderPane::addSurface(QWidget* widget, SurfaceKind kind, Icon icon, const 
     }
     m_surfaces << surface;
     connect(surface.button, &QToolButton::clicked, this, [this, widget] { toggleSurface(widget); });
-    if (!key.isEmpty()) {
-        auto* shortcut = new QShortcut(key, this);
-        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, widget] { toggleSurface(widget); });
-    }
+    if (!shortcutId.isEmpty())
+        Shortcuts::bind(this, shortcutId, [this, widget] { toggleSurface(widget); });
 }
 
 ReaderPane::Surface* ReaderPane::surfaceFor(QWidget* widget)
@@ -883,68 +895,57 @@ void ReaderPane::setStatus(const QString& text, const QString& tip)
 
 void ReaderPane::showShortcuts()
 {
-    if (!m_shortcuts) {
-        m_shortcuts = new QFrame(this, Qt::Popup);
-        m_shortcuts->setObjectName(QStringLiteral("readerShortcuts"));
-        m_shortcuts->setAttribute(Qt::WA_StyledBackground);
-        m_shortcuts->installEventFilter(this);
-        auto* columns = new QHBoxLayout(m_shortcuts);
-        columns->setContentsMargins(24, 20, 24, 22);
-        columns->setSpacing(36);
-        const auto section = [this](const QString& heading, const QList<QPair<QString, QString>>& keys) {
-            auto* box = new QWidget(m_shortcuts);
-            auto* grid = new QGridLayout(box);
-            grid->setContentsMargins(0, 0, 0, 0);
-            grid->setHorizontalSpacing(14);
-            grid->setVerticalSpacing(7);
-            auto* title = new QLabel(heading, box);
-            title->setObjectName(QStringLiteral("readerShortcutsHeading"));
-            grid->addWidget(title, 0, 0, 1, 2);
-            int row = 1;
-            for (const auto& [key, what] : keys) {
-                auto* keyLabel = new QLabel(key, box);
-                keyLabel->setObjectName(QStringLiteral("readerShortcutsKey"));
-                grid->addWidget(keyLabel, row, 0, Qt::AlignRight);
-                grid->addWidget(new QLabel(what, box), row, 1);
-                ++row;
-            }
-            grid->setRowStretch(row, 1);
-            return box;
-        };
-        const QString ctrl = QKeySequence(Qt::CTRL).toString(QKeySequence::NativeText);
-        columns->addWidget(section(tr("Reading"), {
-            {tr("Space"), tr("Next screen")},
-            {tr("Shift+Space"), tr("Previous screen")},
-            {QStringLiteral("/  %1F").arg(ctrl), tr("Find in paper")},
-            {QStringLiteral("%1+  %1−").arg(ctrl), tr("Zoom in, out")},
-            {ctrl + QStringLiteral("0"), tr("Fit to width")},
-            {QStringLiteral("["), tr("Contents and pages")},
-            {QStringLiteral("]"), tr("Comments")},
-            {QStringLiteral("A"), tr("Ask AI")},
-            {QStringLiteral("I"), tr("Paper details")},
-            {QStringLiteral("G"), tr("Citations")},
-            {QStringLiteral("F"), tr("Focus mode")},
-            {QKeySequence(QKeySequence::FullScreen).toString(QKeySequence::NativeText), tr("Full screen")},
-        }));
-        columns->addWidget(section(tr("Tools"), {
-            {QStringLiteral("V"), tr("Select text")},
-            {QStringLiteral("H"), tr("Highlight")},
-            {QStringLiteral("U"), tr("Underline")},
-            {QStringLiteral("N"), tr("Pin a note")},
-            {QStringLiteral("P"), tr("Draw")},
-            {QStringLiteral("E"), tr("Erase")},
-            {tr("Esc"), tr("Back to Select")},
-        }));
-        columns->addWidget(section(tr("Marks and comments"), {
-            {QStringLiteral("C"), tr("Comment on the selection")},
-            {QStringLiteral("J  K"), tr("Next, previous comment")},
-            {tr("Delete"), tr("Delete the selected mark")},
-            {QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText), tr("Undo")},
-            {QKeySequence(QKeySequence::Redo).toString(QKeySequence::NativeText), tr("Redo")},
-            {QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText), tr("Copy the selection")},
-            {QStringLiteral("?"), tr("This list")},
-        }));
+    delete m_shortcuts;
+    m_shortcuts = new QFrame(this, Qt::Popup);
+    m_shortcuts->setObjectName(QStringLiteral("readerShortcuts"));
+    m_shortcuts->setAttribute(Qt::WA_StyledBackground);
+    m_shortcuts->installEventFilter(this);
+    auto* outer = new QVBoxLayout(m_shortcuts);
+    outer->setContentsMargins(24, 20, 24, 18);
+    outer->setSpacing(14);
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(36);
+    outer->addLayout(columns);
+
+    QList<QPair<QString, QList<QPair<QString, QString>>>> sections;
+    for (const Shortcuts::Entry& entry : Shortcuts::entries()) {
+        if (entry.id.startsWith(QLatin1String("library.")))
+            continue;
+        const QKeySequence key = Shortcuts::key(entry.id);
+        if (sections.isEmpty() || sections.last().first != entry.section)
+            sections.append({entry.section, {}});
+        sections.last().second.append({key.isEmpty() ? tr("none") : key.toString(QKeySequence::NativeText), entry.label});
     }
+    const auto native = [](const QKeySequence& key) { return key.toString(QKeySequence::NativeText); };
+    sections[0].second.prepend({tr("Shift+Space"), tr("Previous screen")});
+    sections[0].second.prepend({tr("Space"), tr("Next screen")});
+    sections[1].second.append({tr("Esc"), tr("Back to Select")});
+    sections[2].second.append({native(QKeySequence::Copy), tr("Copy the selection")});
+
+    for (const auto& [heading, keys] : std::as_const(sections)) {
+        auto* box = new QWidget(m_shortcuts);
+        auto* grid = new QGridLayout(box);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(14);
+        grid->setVerticalSpacing(7);
+        auto* title = new QLabel(heading, box);
+        title->setObjectName(QStringLiteral("readerShortcutsHeading"));
+        grid->addWidget(title, 0, 0, 1, 2);
+        int row = 1;
+        for (const auto& [key, what] : keys) {
+            auto* keyLabel = new QLabel(key, box);
+            keyLabel->setObjectName(QStringLiteral("readerShortcutsKey"));
+            grid->addWidget(keyLabel, row, 0, Qt::AlignRight);
+            grid->addWidget(new QLabel(what, box), row, 1);
+            ++row;
+        }
+        grid->setRowStretch(row, 1);
+        columns->addWidget(box);
+    }
+    auto* footer = new QLabel(tr("Change any of these in Settings, under Shortcuts."), m_shortcuts);
+    footer->setObjectName(QStringLiteral("readerShortcutsFooter"));
+    outer->addWidget(footer);
+
     m_shortcuts->adjustSize();
     const QPoint center = mapToGlobal(rect().center());
     m_shortcuts->move(center - QPoint(m_shortcuts->width() / 2, m_shortcuts->height() / 2));

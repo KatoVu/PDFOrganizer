@@ -101,6 +101,7 @@ public:
     {
         int   page = 0;
         qreal zoom = 0;   ///< 0 = fit width
+        bool  saved = false;
     };
     ReadingPosition readingPosition(const QString& filePath) const;
     bool            saveReadingPosition(const QString& filePath, const ReadingPosition& position);

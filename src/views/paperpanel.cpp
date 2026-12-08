@@ -140,7 +140,7 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     m_status.clear();
 
     pane->addSurface(this, ReaderPane::SurfaceKind::Popover, ReaderStyle::Icon::Info, tr("Paper details"),
-                     QKeySequence(Qt::Key_I));
+                     QStringLiteral("reader.paper"));
     pane->addPopoverAction(ReaderPane::CiteSlot, tr("Cite"), [this] { cite(); });
     refreshState();
 }

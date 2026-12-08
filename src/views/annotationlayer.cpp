@@ -4,6 +4,7 @@
 #include "controllers/annotationstore.h"
 #include "views/readerpane.h"
 #include "views/readerstyle.h"
+#include "utils/shortcuts.h"
 #include "views/threadpanel.h"
 
 #include <QApplication>
@@ -29,7 +30,7 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
 {
     PageView* view = pane->view();
     pane->addSurface(m_panel, ReaderPane::SurfaceKind::Side, ReaderStyle::Icon::Comments, tr("Comments"),
-                    QKeySequence(Qt::Key_BracketRight));
+                    QStringLiteral("reader.comments"));
 
     auto* avatarLayout = new QHBoxLayout(m_avatars);
     avatarLayout->setContentsMargins(0, 0, 6, 0);
@@ -97,19 +98,20 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
     connect(api, &ApiClient::presenceChanged, this, &AnnotationLayer::showViewers);
     connect(api, &ApiClient::authenticatedChanged, this, &AnnotationLayer::refresh);
 
-    const auto bind = [this](const QKeySequence& keys, auto&& fn) {
+    const auto fixed = [this](const QKeySequence& keys, auto&& fn) {
         auto* shortcut = new QShortcut(keys, m_pane);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(shortcut, &QShortcut::activated, this, fn);
     };
-    bind(QKeySequence(Qt::Key_J), [this] { step(1); });
-    bind(QKeySequence(Qt::Key_K), [this] { step(-1); });
-    bind(QKeySequence(Qt::Key_C), [this] { commentOnSelection(); });
-    bind(QKeySequence::Undo, [this] { undo(false); });
-    bind(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), [this] { undo(true); });
-    bind(QKeySequence(Qt::CTRL | Qt::Key_Y), [this] { undo(true); });
-    bind(QKeySequence::Delete, [this] { removeMark(m_pane->view()->focusedMark()); });
-    bind(QKeySequence(Qt::Key_Backspace), [this] { removeMark(m_pane->view()->focusedMark()); });
+    const auto bind = [this](const QString& id, std::function<void()> fn) { Shortcuts::bind(m_pane, id, std::move(fn)); };
+    bind(QStringLiteral("mark.next"), [this] { step(1); });
+    bind(QStringLiteral("mark.previous"), [this] { step(-1); });
+    bind(QStringLiteral("mark.comment"), [this] { commentOnSelection(); });
+    bind(QStringLiteral("edit.undo"), [this] { undo(false); });
+    bind(QStringLiteral("edit.redo"), [this] { undo(true); });
+    fixed(QKeySequence(Qt::CTRL | Qt::Key_Y), [this] { undo(true); });
+    bind(QStringLiteral("mark.delete"), [this] { removeMark(m_pane->view()->focusedMark()); });
+    fixed(QKeySequence(Qt::Key_Backspace), [this] { removeMark(m_pane->view()->focusedMark()); });
 
     refresh();
     m_store->sync(m_uuid);
@@ -161,7 +163,7 @@ void AnnotationLayer::showMarkMenu(const QString& id, QPoint globalPos)
     if (m_store->canEdit(mark)) {
         menu.addSeparator();
         QAction* remove = menu.addAction(tr("Delete"), this, [this, id] { removeMark(id); });
-        remove->setShortcut(QKeySequence::Delete);
+        remove->setShortcut(Shortcuts::key(QStringLiteral("mark.delete")));
         remove->setShortcutContext(Qt::WidgetShortcut);
     }
     menu.exec(globalPos);

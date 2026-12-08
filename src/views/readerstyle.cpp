@@ -316,6 +316,7 @@ QString styleSheet()
         QFrame#readerShortcuts QWidget { background: transparent; }
         QFrame#readerShortcuts QLabel { color: #c4c7cc; }
         QLabel#readerShortcutsHeading { color: #e0e3e8; font-weight: 600; padding-bottom: 4px; }
+        QLabel#readerShortcutsFooter { color: #8a8d95; font-size: 8pt; }
         QLabel#readerShortcutsKey {
             color: #e0e3e8;
             background: #2f3237;
