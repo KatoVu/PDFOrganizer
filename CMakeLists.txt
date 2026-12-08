@@ -66,6 +66,7 @@ set(SOURCES
     src/utils/shortcuts.cpp
     src/utils/mentions.cpp
     src/api/aiclient.cpp
+    src/views/detailsection.cpp
 
     resources/resources.qrc
 )
@@ -112,6 +113,7 @@ set(HEADERS
     src/utils/shortcuts.h
     src/utils/mentions.h
     src/api/aiclient.h
+    src/views/detailsection.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────

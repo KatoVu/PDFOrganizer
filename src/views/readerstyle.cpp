@@ -82,6 +82,8 @@ QPainterPath pathFor(Icon which)
         return polyline({{6, 15}, {12, 9}, {18, 15}});
     case Icon::Down:
         return polyline({{6, 9}, {12, 15}, {18, 9}});
+    case Icon::Right:
+        return polyline({{9, 6}, {15, 12}, {9, 18}});
     case Icon::Focus:
         p.addPath(polyline({{4, 9}, {4, 4}, {9, 4}}));
         p.addPath(polyline({{15, 4}, {20, 4}, {20, 9}}));
