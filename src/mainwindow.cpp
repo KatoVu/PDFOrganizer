@@ -335,7 +335,7 @@ void MainWindow::initMenuBar() {
   QMenu *fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
 
   QAction *openPdfAct = fileMenu->addAction(QStringLiteral("&Open PDF…"));
-  openPdfAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+  openPdfAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
   openPdfAct->setToolTip(QStringLiteral("Read any PDF, in your library or not"));
   connect(openPdfAct, &QAction::triggered, this, [this] {
     ensureReader();
