@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PDFOrganizer VERSION 1.4.0 LANGUAGES CXX)
+project(PDFOrganizer VERSION 1.5.0 LANGUAGES CXX)
 
 # The release workflow passes the tag's version; the updater compares it with GitHub's latest.
 set(PDFORG_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string compiled into the app")

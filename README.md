@@ -39,23 +39,35 @@
   Linux desktop entry and the macOS app declare PDF). With nothing open it
   shows a start page with your recent papers. A second launch hands its files
   to the window that is already open.
-- Highlight, underline, draw, or pin a note anywhere on a page. Erase marks
+- Highlight, underline, draw, or pin a note anywhere on a page, in one of five
+  colors (pick from the selection, the tool bar, or keys 1 to 5). Erase marks
   with E or Delete, undo and redo with Ctrl+Z and Ctrl+Shift+Z, and right-click
-  any mark for its menu. Comments become threads with replies, resolve and
-  reopen, and filters by person. The group sees them, and only the author can
-  edit or delete one. Your own marks are filled; other people's stay as thin
+  any mark for its menu. Your own marks are filled; other people's stay as thin
   underlines until you open them.
+- Comment on a selection (`C`) and the thread opens in a card beside the
+  passage; a speech bubble in the margin shows how many messages it has. The
+  Comments sidebar (`]`) lists every thread by page, with search, filters by
+  person, and resolve and reopen. The group sees them, and only the author can
+  edit or delete one. Type `@` in a comment to name another paper in the group;
+  the mention becomes a link that opens it.
+- Bookmark pages with Ctrl+B. The left drawer has the contents, page
+  thumbnails and your bookmarks.
 - The reader shows who else in the group has the same paper open.
 - Each tool has its own place and key: Comments (`]`) and Ask AI (`A`) open
   as side panels, Paper details (`I`) as a card, and Citations (`G`) as a tab.
-  Press `?` for every shortcut.
-- Select a passage and choose Ask AI or Explain: only that passage and its page
-  go to the server's Gemini key, not the whole paper. Any answer or summary can
-  be left on the passage as a comment for the group, marked as written by AI;
-  the app asks first. Your own questions otherwise stay on your machine.
+  Press `?` for every shortcut; every one can be changed in Settings >
+  Shortcuts, and tooltips show the current key.
+- Ask AI runs from your own computer, with your own Gemini API key or a model
+  on your machine through Ollama (Settings > AI); the PDF Organizer server is
+  not involved. Select a passage and choose Ask AI or Explain to send only that
+  passage and its page. When the conversation has found something worth
+  keeping, Summarize as a note drafts a note for the group that you can edit
+  before leaving it, marked as written by AI. Otherwise the conversation stays
+  on your machine.
 - Paper details looks the paper up on OpenAlex (Semantic Scholar as fallback)
   by the DOI or arXiv id it prints. Cite copies a passage with an author-year
-  citation, and File > Export References saves a group's papers as BibTeX or
+  citation and shows it beside the passage, with the full reference and BibTeX
+  a click away. File > Export References saves a group's papers as BibTeX or
   RIS.
 - Citations plots what a paper cites and what cites it, marks the papers your
   group already has, and lists the works your group keeps citing but hasn't
@@ -63,7 +75,8 @@
 - The library has three panes, like a reference manager. The sidebar holds All
   papers, Recently opened and Unread, your folders and your tags. The list sorts
   by any column and lets you pick its columns, and there is a grid of page
-  covers. The details pane shows the selected paper, then its group and notes.
+  covers. The details pane shows the selected paper in folding sections: Info,
+  Tags, Group and Notes.
 - Live search across file names, tags and the text of every paper.
 - Uploads run in the background with a progress bar. Tags and notes written
   while offline are queued and sent with the next sync.
@@ -75,8 +88,9 @@
 
 All local features (folders, tags, reading, marks, thumbnails, search) work
 without an account. You only need to sign in to share; marks made while signed
-out are shared when their folder joins a group. AI help needs an account;
-paper details and citations need a group, because they go through the server.
+out are shared when their folder joins a group. AI help needs no account,
+only a Gemini key or Ollama; paper details and citations need a group, because
+they go through the server.
 
 ## Installation
 
@@ -149,14 +163,14 @@ Optional settings in `.env`:
 
 | Variable | What it turns on |
 |---|---|
-| `PDFORG_GEMINI_API_KEY` | Explain, Ask and the group summary. Without it the reader says AI help is off. |
-| `PDFORG_GEMINI_MODEL` | The Gemini model to use (default `gemini-3.8-flash`). |
-| `PDFORG_AI_REQUESTS_PER_HOUR` | AI requests per person per hour (default 60). |
 | `PDFORG_OPENALEX_MAILTO` | A contact address sent to OpenAlex, which gets faster, more reliable answers. |
 | `PDFORG_SEMANTIC_SCHOLAR_API_KEY` | A higher rate limit for the Semantic Scholar fallback. |
 
-The paper's text is sent to Google's Gemini API when someone uses AI help.
-Lookups send only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
+AI help is set up in each client, not on the server: with Gemini, the reader's
+questions and the paper's text go from their computer to Google under their
+own key (kept unencrypted in the app's settings, or read from
+`PDFORG_GEMINI_API_KEY`); with Ollama nothing leaves the machine. Lookups send
+only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
 
 ## Keyboard shortcuts
 
@@ -171,12 +185,14 @@ Lookups send only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
 | `Enter` or double-click | Open the selected PDF |
 | `Ctrl+Q` | Quit |
 
-In the reader (`?` or `F1` shows them all):
+In the reader (`?` or `F1` shows them all; Settings > Shortcuts changes any of them):
 
 | Shortcut | Action |
 |---|---|
 | `V` `H` `U` `N` `P` `E` | Select, highlight, underline, note, pen, eraser |
-| `C` | Comment on the selected text |
+| `1` – `5` | Mark in yellow, red, green, blue or purple |
+| `C` | Comment on the selected text or mark |
+| `Ctrl+B` | Bookmark this page |
 | `J` / `K` | Next / previous comment |
 | `Delete` | Delete the selected mark |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
@@ -195,8 +211,8 @@ Qt desktop client                     FastAPI backend
 - renders thumbnails     -------->      marks, groups, members)
 - PDF reader             websocket    - Backblaze B2 uploads
 - local SQLite cache,                 - permission checks
-  full-text index                     - Gemini, OpenAlex, Semantic
-                                        Scholar calls
+  full-text index,                    - OpenAlex, Semantic Scholar
+- AI calls (Gemini or Ollama)           calls
 ```
 
 The client doesn't hold any shared credentials. It only knows the server
