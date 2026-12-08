@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QSet>
@@ -7,7 +8,6 @@
 #include <QStringList>
 #include <functional>
 
-class QJsonObject;
 class QProcess;
 
 /// AI help on a paper, asked from this computer through Gemini's website in a
@@ -61,6 +61,8 @@ public:
     static QString  runtime();
     /// How much of a paper's text one question may carry.
     static int      paperLimit();
+    /// How many questions Gemini answers at once, each in its own tab; the rest wait their turn.
+    static constexpr int kParallel = 3;
 
     /// Each call names the @p chat it belongs to: one conversation, one Gemini tab.
     void explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed);
@@ -71,6 +73,8 @@ public:
     void note(const QString& chat, const QList<Turn>& turns, const QString& passage, Done done, Failed failed);
     /// Close the tab of a conversation the reader cleared or closed.
     void forget(const QString& chat);
+    /// A question in @p chat waits for a free tab.
+    bool isQueued(const QString& chat) const;
     /// Open a visible browser to sign in to Google; done once Gemini is ready.
     void signIn(Done done, Failed failed);
 
@@ -81,6 +85,8 @@ public:
 signals:
     void settingsChanged();
     void signedInChanged();
+    /// A queued question in @p chat went to Gemini.
+    void started(const QString& chat);
 
 private:
     struct Waiting
@@ -94,6 +100,7 @@ private:
     explicit AiClient(QObject* parent = nullptr);
     void    ask(const QString& chat, const Prompt& prompt, Done done, Failed failed);
     void    send(QJsonObject request, Waiting waiting);
+    void    pump();
     bool    start(QString* error);
     void    stop(const QString& reason);
     void    readAnswers();
@@ -105,6 +112,7 @@ private:
     QByteArray           m_buffer;
     QStringList          m_log;
     QHash<int, Waiting>  m_waiting;
+    QList<QPair<QJsonObject, Waiting>> m_queue;
     QSet<QString>        m_paperChats;
     int                  m_nextId = 1;
 };

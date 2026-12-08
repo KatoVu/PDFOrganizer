@@ -102,12 +102,28 @@ def test_follow_up_and_forget():
     assert out[-1] == {"id": 2, "text": "re: follow 2", "opened": False}
     assert session.tabs[1].sent == [("open 1", True), ("follow 2", False)]
 
-    bridge.handle({"id": 3, "op": "forget", "chat": "a"})
-    assert out[-1] == {"id": 3} and session.tabs[1].closed
-    bridge.handle(ask(4, "a"))
+    bridge.handle(ask(3, "b"))
     bridge.poll()
-    assert out[-1] == {"id": 4, "text": "re: open 4", "opened": True}
-    assert session.tabs[2].sent == [("open 4", True)]
+    bridge.handle({"id": 4, "op": "forget", "chat": "a"})
+    assert out[-1] == {"id": 4} and session.tabs[1].closed and bridge.session is session
+    bridge.handle(ask(5, "a"))
+    bridge.poll()
+    assert out[-1] == {"id": 5, "text": "re: open 5", "opened": True}
+    assert session.tabs[3].sent == [("open 5", True)]
+
+
+def test_the_browser_closes_with_the_last_chat():
+    first, second = Session(), Session()
+    sessions = [first, second]
+    out = []
+    bridge = Bridge(lambda signing_in: sessions.pop(0), out.append)
+    bridge.handle(ask(1, "a"))
+    bridge.poll()
+    bridge.handle({"id": 2, "op": "forget", "chat": "a"})
+    assert first.closed and bridge.session is None
+    bridge.handle(ask(3, "a"))
+    bridge.poll()
+    assert out[-1]["text"] == "re: open 3" and bridge.session is second
 
 
 def test_a_signed_out_browser_fails_the_request_and_tries_again_next_time():
