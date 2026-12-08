@@ -74,7 +74,8 @@ private:
     QString currentId(QString clientId) const;
     static QString describe(const Step& step);
 
-    void pushNext(const QString& fileUuid, Target target, QStringList queue);
+    /// @p picturesSent: the first in @p queue has had the pictures in its body uploaded.
+    void pushNext(const QString& fileUuid, Target target, QStringList queue, bool picturesSent = false);
     void pull(const QString& fileUuid, Target target);
     void finish(const QString& fileUuid);
     void landed(const QString& fileUuid, const Annotation& sent, const ApiNote& note);

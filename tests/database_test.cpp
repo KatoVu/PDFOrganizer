@@ -16,6 +16,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "utils/mentions.h"
+#include "utils/imagestore.h"
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QStandardPaths>
+#include <QTextCursor>
+#include <QTextImageFormat>
 #include "utils/richtext.h"
 #include "utils/shortcuts.h"
 
@@ -332,6 +339,25 @@ int main(int argc, char** argv)
         RichText::render(&doc, QStringLiteral("**bold** $x$ and $\\nope{$"), QFont(), Qt::white, 1);
         check(doc.toPlainText().startsWith(QLatin1String("bold ")) && doc.toPlainText().contains(QChar::ObjectReplacementCharacter),
               "Markdown is formatted and a formula becomes an image");
+
+        QStandardPaths::setTestModeEnabled(true);
+        const QString name = QString(64, QLatin1Char('a')) + QStringLiteral(".png");
+        QDir().mkpath(ImageStore::dir());
+        QImage wide(600, 200, QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        wide.save(ImageStore::path(name));
+        QTextDocument pictures;
+        RichText::render(&pictures, QStringLiteral("See ![](image:%1) and ![](image:%2.png)").arg(name, QString(64, QLatin1Char('b'))),
+                         QFont(), Qt::white, 1);
+        QTextCursor at(&pictures);
+        at.setPosition(pictures.toPlainText().indexOf(QChar::ObjectReplacementCharacter) + 1);
+        const QTextImageFormat shown = at.charFormat().toImageFormat();
+        check(shown.isValid() && qRound(shown.width()) == 260 && shown.anchorHref() == QStringLiteral("image:") + name,
+              "an attached picture is drawn at most 260 wide and opens on click");
+        check(pictures.toPlainText().contains(QLatin1String("[picture, downloading]")),
+              "a picture not here yet says so");
+        QFile::remove(ImageStore::path(name));
+        QStandardPaths::setTestModeEnabled(false);
     }
 
     // ── What the reader types into Gemini ────────────────────────────────────

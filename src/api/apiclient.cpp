@@ -1004,6 +1004,74 @@ void ApiClient::uploadFile(int groupId, int fileId, const QString &localPath,
       });
 }
 
+void ApiClient::uploadImage(int groupId, const QString &localPath,
+                            VoidHandler onOk, ErrorHandler onError) {
+  if (!hasBaseUrl()) {
+    report(onError,
+           ApiError::network(QStringLiteral(
+               "No server address is configured. Set one in Settings.")));
+    return;
+  }
+  auto *file = new QFile(localPath);
+  if (!file->open(QIODevice::ReadOnly)) {
+    const QString reason = file->errorString();
+    delete file;
+    report(onError, ApiError::network(reason));
+    return;
+  }
+  const QString name = QFileInfo(localPath).fileName();
+  auto *multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+  QHttpPart part;
+  part.setHeader(QNetworkRequest::ContentTypeHeader,
+                 QStringLiteral("application/octet-stream"));
+  part.setHeader(QNetworkRequest::ContentDispositionHeader,
+                 QStringLiteral("form-data; name=\"content\"; filename=\"%1\"")
+                     .arg(name));
+  part.setBodyDevice(file);
+  file->setParent(multiPart);
+  multiPart->append(part);
+
+  QNetworkRequest request(resolve(
+      QStringLiteral("/groups/%1/images/%2").arg(groupId).arg(name)));
+  request.setRawHeader("Accept", "application/json");
+  if (!m_accessToken.isEmpty())
+    request.setRawHeader("Authorization", "Bearer " + m_accessToken.toUtf8());
+  request.setTransferTimeout(0);
+
+  QNetworkReply *reply = m_nam.put(request, multiPart);
+  multiPart->setParent(reply);
+  connect(reply, &QNetworkReply::finished, this, [this, reply, onOk, onError]() {
+    reply->deleteLater();
+    const int status =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray payload = reply->readAll();
+    if (status == 0) {
+      report(onError, ApiError::network(reply->errorString()));
+      return;
+    }
+    if (status >= 400) {
+      report(onError, ApiError::fromJson(
+                          status, objectFrom(QJsonDocument::fromJson(payload))));
+      return;
+    }
+    if (onOk)
+      onOk();
+  });
+}
+
+void ApiClient::downloadImage(int groupId, const QString &name,
+                              const QString &localPath, VoidHandler onOk,
+                              ErrorHandler onError) {
+  if (!hasBaseUrl()) {
+    report(onError, ApiError::network(QStringLiteral(
+                        "No server address is configured.")));
+    return;
+  }
+  dispatchDownload(QStringLiteral("/groups/%1/images/%2").arg(groupId).arg(name),
+                   localPath, std::move(onOk), std::move(onError),
+                   /*mayRetry=*/true);
+}
+
 void ApiClient::downloadFile(int groupId, int fileId, const QString &localPath,
                              VoidHandler onOk, ErrorHandler onError) {
   if (!hasBaseUrl()) {
