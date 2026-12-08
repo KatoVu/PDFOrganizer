@@ -263,6 +263,17 @@ QString AiClient::runtime()
     return {};
 }
 
+QString AiClient::wellFormed(QString text)
+{
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        if (text[i].isHighSurrogate() && i + 1 < text.size() && text[i + 1].isLowSurrogate())
+            ++i;
+        else if (text[i].isSurrogate())
+            text[i] = QChar::ReplacementCharacter;
+    }
+    return text;
+}
+
 int AiClient::paperLimit()
 {
     return 60'000;
@@ -378,8 +389,8 @@ void AiClient::ask(const QString& chat, const Prompt& prompt, Done done, Failed 
     }
     QJsonObject request{{QStringLiteral("op"), QStringLiteral("ask")},
                         {QStringLiteral("chat"), chat},
-                        {QStringLiteral("opening"), prompt.opening},
-                        {QStringLiteral("followup"), prompt.followUp}};
+                        {QStringLiteral("opening"), wellFormed(prompt.opening)},
+                        {QStringLiteral("followup"), wellFormed(prompt.followUp)}};
     if (!prompt.images.isEmpty())
         request.insert(QStringLiteral("files"), QJsonArray::fromStringList(prompt.images));
     m_queue.append({request, {chat, prompt, std::move(done), std::move(failed)}});

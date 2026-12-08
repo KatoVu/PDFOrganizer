@@ -102,6 +102,8 @@ public:
     static Prompt chatPrompt(const QList<Turn>& turns, const QString& text, const QString& passage, bool paperSent);
     static Prompt explainPrompt(const QString& passage, const QString& context);
     static Prompt notePrompt(const QList<Turn>& turns, const QString& passage);
+    /// @p text with any half of a split surrogate pair (text cut inside a character such as 𝑆) replaced.
+    static QString wellFormed(QString text);
     /// The answer in an API's reply, or empty with @p error set when it declined or gave none.
     static QString apiAnswer(Provider provider, const QJsonObject& reply, QString* error);
 

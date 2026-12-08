@@ -362,6 +362,13 @@ int main(int argc, char** argv)
 
     // ── Answers from the AI APIs ─────────────────────────────────────────────
     {
+        const QString math = QStringLiteral("MRR = \U0001D446 x");
+        check(AiClient::wellFormed(math) == math, "a whole math letter is kept");
+        const QString cut = math.left(7);
+        check(AiClient::wellFormed(cut) == QStringLiteral("MRR = ") + QChar(QChar::ReplacementCharacter),
+              "half a math letter, cut at a length limit, is replaced");
+    }
+    {
         const auto parse = [](AiClient::Provider provider, const char* json, QString* error) {
             return AiClient::apiAnswer(provider, QJsonDocument::fromJson(json).object(), error);
         };

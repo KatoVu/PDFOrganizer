@@ -204,3 +204,15 @@ def test_math_comes_back_as_tex():
     assert "$$\\sum_i x_i$$" in markdown
     assert "$y^2$" in markdown
     assert "junk" not in markdown and "−b2a" not in markdown
+
+
+def test_broken_characters_are_repaired():
+    from webchat.bridge import well_formed
+
+    import json
+
+    request = json.loads('{"opening": "MRR = \\ud835\\udc46 and \\ud835", "files": ["a"]}')
+    fixed = well_formed(request)
+    assert fixed["opening"] == "MRR = \U0001d446 and \ufffd"
+    fixed["opening"].encode("utf-8")
+    assert fixed["files"] == ["a"]

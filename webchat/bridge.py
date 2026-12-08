@@ -240,6 +240,21 @@ class Bridge:
         return ""
 
 
+def well_formed(value: Any) -> Any:
+    """``value`` with every half of a broken surrogate pair replaced, so it can be typed and logged.
+
+    Text cut in the middle of a character outside the BMP (math letters such as U+1D446)
+    arrives from JSON as a lone surrogate, which UTF-8 cannot encode.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [well_formed(item) for item in value]
+    if isinstance(value, dict):
+        return {key: well_formed(item) for key, item in value.items()}
+    return value
+
+
 def fetch_camoufox(log: Callable[[str], None]) -> None:
     from camoufox.pkgman import CamoufoxNotInstalled, UnsupportedVersion, camoufox_path
 
@@ -295,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         for line in sys.stdin:
             if line.strip():
                 try:
-                    requests.put(json.loads(line))
+                    requests.put(well_formed(json.loads(line)))
                 except json.JSONDecodeError:
                     log(f"Ignoring a line that is not JSON: {line[:200]}")
         requests.put(None)
