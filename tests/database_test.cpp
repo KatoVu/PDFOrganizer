@@ -99,6 +99,14 @@ int main(int argc, char** argv)
     db.saveReadingPosition(loose, {3, 0});
     check(db.readingPosition(loose).saved && db.readingPosition(loose).page == 3,
           "a PDF outside the library keeps its position too");
+    db.saveBookmark(loose, {7, QStringLiteral("Results")});
+    db.saveBookmark(loose, {2, QStringLiteral("Page 3")});
+    db.saveBookmark(loose, {7, QStringLiteral("Main results")});
+    const QList<DatabaseManager::Bookmark> marks = db.bookmarks(loose);
+    check(marks.size() == 2 && marks[0].page == 2 && marks[1].title == QStringLiteral("Main results"),
+          "bookmarks come back in page order, and a page is bookmarked once");
+    db.removeBookmark(loose, 2);
+    check(db.bookmarks(loose).size() == 1, "a bookmark can be removed");
 
     // ── Annotations ──────────────────────────────────────────────────────────
     Annotation mark;

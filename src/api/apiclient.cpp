@@ -739,9 +739,12 @@ void ApiClient::createNote(int groupId, int fileId, const QString &body,
       std::move(onError));
 }
 
-void ApiClient::updateNote(int noteId, const QString &body, int knownVersion,
-                           Handler<ApiNote> onOk, ErrorHandler onError) {
+void ApiClient::updateNote(int noteId, const QString &body, const QString &color,
+                           int knownVersion, Handler<ApiNote> onOk,
+                           ErrorHandler onError) {
   QJsonObject payload{{QStringLiteral("body"), body}};
+  if (!color.isEmpty())
+    payload.insert(QStringLiteral("color"), color);
   if (knownVersion > 0)
     payload.insert(QStringLiteral("version"), knownVersion);
 

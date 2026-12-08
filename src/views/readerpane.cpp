@@ -18,6 +18,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPdfBookmarkModel>
 #include <QPdfDocument>
 #include <QPdfPageRenderer>
@@ -31,10 +33,12 @@
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 using ReaderStyle::Icon;
@@ -64,7 +68,69 @@ QString cleanTitle(const QString& metadataTitle, const QString& filePath)
     return QFileInfo(filePath).completeBaseName();
 }
 
-constexpr int kThumbWidth = 112;
+constexpr int kThumbWidth = 120;
+constexpr int kThumbHeightRole = Qt::UserRole + 1;
+constexpr int kBookmarkedRole = Qt::UserRole + 2;
+const QColor kAccent(0x4d, 0x8e, 0xff);
+
+/// A page in the Pages drawer: centered, with its label under it, the
+/// current page ringed and bookmarked pages flagged.
+class ThumbDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        const auto* view = qobject_cast<const QAbstractItemView*>(option.widget);
+        return QSize(view ? view->viewport()->width() : kThumbWidth + 40, index.data(kThumbHeightRole).toInt() + 42);
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRectF image(option.rect.center().x() - kThumbWidth / 2.0, option.rect.top() + 12, kThumbWidth,
+                           index.data(kThumbHeightRole).toInt());
+        const bool current = option.state & QStyle::State_Selected;
+        const bool hover = option.state & QStyle::State_MouseOver;
+
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(0, 0, 0, 90));
+        painter->drawRoundedRect(image.adjusted(-1, 0, 1, 3), 2, 2);
+        // Pages render onto transparency, so the paper's white goes under them.
+        painter->fillRect(image, Qt::white);
+        const QPixmap pixmap = index.data(Qt::DecorationRole).value<QPixmap>();
+        if (!pixmap.isNull())
+            painter->drawPixmap(image, pixmap, QRectF(pixmap.rect()));
+        if (current || hover) {
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(current ? kAccent : QColor(0x5a, 0x5d, 0x65), current ? 2 : 1));
+            painter->drawRoundedRect(image.adjusted(-4, -4, 4, 4), 4, 4);
+        }
+        if (index.data(kBookmarkedRole).toBool()) {
+            const QRectF r(image.right() - 18, image.top(), 11, 16);
+            QPainterPath ribbon;
+            ribbon.moveTo(r.topLeft());
+            ribbon.lineTo(r.topRight());
+            ribbon.lineTo(r.bottomRight());
+            ribbon.lineTo(r.center().x(), r.bottom() - 4);
+            ribbon.lineTo(r.bottomLeft());
+            ribbon.closeSubpath();
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(kAccent);
+            painter->drawPath(ribbon);
+        }
+        QFont font = option.font;
+        font.setPointSizeF(8);
+        font.setWeight(current ? QFont::DemiBold : QFont::Normal);
+        painter->setFont(font);
+        painter->setPen(current ? QColor(0x8a, 0xb4, 0xff) : QColor(0x8a, 0x8d, 0x95));
+        painter->drawText(QRectF(option.rect.left(), image.bottom() + 8, option.rect.width(), 16),
+                          Qt::AlignHCenter | Qt::AlignTop, index.data(Qt::DisplayRole).toString());
+        painter->restore();
+    }
+};
 
 }
 
@@ -128,6 +194,8 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
     buildPopover(m_center);
     buildSearch(m_center);
     installShortcuts();
+    const QColor saved(QSettings().value(QStringLiteral("reader/markColor")).toString());
+    setMarkColor(saved.isValid() ? saved : ReaderStyle::markColors().first().color);
 
     auto* positionSaver = new QTimer(this);
     positionSaver->setSingleShot(true);
@@ -208,12 +276,11 @@ void ReaderPane::load()
     for (int i = 0; i < m_doc->pageCount(); ++i) {
         const QSizeF size = m_doc->pagePointSize(i);
         const int height = size.width() > 0 ? int(kThumbWidth * size.height() / size.width()) : kThumbWidth;
-        QPixmap blank(kThumbWidth, height);
-        blank.fill(Qt::white);
-        auto* item = new QListWidgetItem(QIcon(blank), m_doc->pageLabel(i), m_thumbs);
-        item->setSizeHint(QSize(kThumbWidth + 24, height + 28));
-        item->setTextAlignment(Qt::AlignHCenter);
+        const QString label = m_doc->pageLabel(i);
+        auto* item = new QListWidgetItem(label.isEmpty() ? QString::number(i + 1) : label, m_thumbs);
+        item->setData(kThumbHeightRole, height);
     }
+    refreshBookmarks();
     updatePageLabel();
     updateZoomLabel();
 }
@@ -269,6 +336,12 @@ QWidget* ReaderPane::buildStrip()
     layout->addSpacing(8);
     layout->addWidget(m_pageLabel);
     layout->addSpacing(4);
+
+    m_bookmarkButton = iconButton(Icon::Bookmark, {}, QStringLiteral("readerStripButton"), m_strip);
+    m_bookmarkButton->setCheckable(true);
+    Shortcuts::tip(m_bookmarkButton, tr("Bookmark this page"), QStringLiteral("reader.bookmark"));
+    connect(m_bookmarkButton, &QToolButton::clicked, this, &ReaderPane::toggleBookmark);
+    layout->addWidget(m_bookmarkButton);
 
     auto* search = iconButton(Icon::Search, {}, QStringLiteral("readerStripButton"), m_strip);
     Shortcuts::tip(search, tr("Find in paper"), QStringLiteral("reader.find"));
@@ -332,19 +405,21 @@ QWidget* ReaderPane::buildLeftDrawer()
     m_leftDrawer->addTab(m_outlineStack, tr("Outline"));
 
     m_thumbs = new QListWidget(m_leftDrawer);
+    m_thumbs->setObjectName(QStringLiteral("readerThumbs"));
     m_thumbs->setViewMode(QListView::ListMode);
-    m_thumbs->setIconSize(QSize(kThumbWidth, kThumbWidth * 2));
     m_thumbs->setUniformItemSizes(false);
-    m_thumbs->setSpacing(4);
-    m_thumbs->setFlow(QListView::TopToBottom);
-    m_thumbs->setViewMode(QListView::IconMode);
-    m_thumbs->setMovement(QListView::Static);
     m_thumbs->setResizeMode(QListView::Adjust);
-    m_thumbs->setWrapping(false);
+    m_thumbs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_thumbs->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_thumbs->setMouseTracking(true);
+    m_thumbs->viewport()->setAttribute(Qt::WA_Hover);
+    m_thumbs->setItemDelegate(new ThumbDelegate(m_thumbs));
+    m_thumbs->setFocusPolicy(Qt::NoFocus);
     connect(m_thumbs, &QListWidget::itemClicked, this,
             [this](QListWidgetItem* item) { m_view->goToPage(m_thumbs->row(item)); });
     connect(m_thumbs->verticalScrollBar(), &QScrollBar::valueChanged, this, &ReaderPane::requestVisibleThumbnails);
     m_leftDrawer->addTab(m_thumbs, tr("Pages"));
+    m_leftDrawer->addTab(buildBookmarks(), tr("Bookmarks"));
     connect(m_leftDrawer, &QTabWidget::currentChanged, this, &ReaderPane::requestVisibleThumbnails);
 
     m_thumbRenderer = new QPdfPageRenderer(this);
@@ -355,10 +430,135 @@ QWidget* ReaderPane::buildLeftDrawer()
                 if (QListWidgetItem* item = m_thumbs->item(page)) {
                     QPixmap pix = QPixmap::fromImage(image);
                     pix.setDevicePixelRatio(devicePixelRatioF());
-                    item->setIcon(QIcon(pix));
+                    item->setData(Qt::DecorationRole, pix);
                 }
             });
     return m_leftDrawer;
+}
+
+QWidget* ReaderPane::buildBookmarks()
+{
+    m_bookmarkStack = new QStackedWidget(m_leftDrawer);
+    m_bookmarkList = new QTreeWidget(m_bookmarkStack);
+    m_bookmarkList->setObjectName(QStringLiteral("readerBookmarks"));
+    m_bookmarkList->setColumnCount(2);
+    m_bookmarkList->setHeaderHidden(true);
+    m_bookmarkList->setRootIsDecorated(false);
+    m_bookmarkList->setUniformRowHeights(true);
+    m_bookmarkList->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_bookmarkList->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_bookmarkList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_bookmarkList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_bookmarkList->header()->setStretchLastSection(false);
+    m_bookmarkStack->addWidget(m_bookmarkList);
+    m_bookmarkEmpty = new QLabel(m_bookmarkStack);
+    m_bookmarkEmpty->setObjectName(QStringLiteral("readerEmpty"));
+    m_bookmarkEmpty->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    m_bookmarkEmpty->setWordWrap(true);
+    m_bookmarkStack->addWidget(m_bookmarkEmpty);
+
+    const auto pageOf = [](QTreeWidgetItem* item) { return item->data(0, Qt::UserRole).toInt(); };
+    connect(m_bookmarkList, &QTreeWidget::itemClicked, this,
+            [this, pageOf](QTreeWidgetItem* item) { m_view->goToPage(pageOf(item)); });
+    connect(m_bookmarkList, &QTreeWidget::itemChanged, this, [this, pageOf](QTreeWidgetItem* item, int column) {
+        if (column != 0)
+            return;
+        const QString title = item->text(0).simplified();
+        if (title.isEmpty()) {
+            refreshBookmarks();
+            return;
+        }
+        m_db->saveBookmark(m_filePath, {pageOf(item), title});
+    });
+    const auto removeCurrent = [this, pageOf] {
+        if (QTreeWidgetItem* item = m_bookmarkList->currentItem()) {
+            m_db->removeBookmark(m_filePath, pageOf(item));
+            refreshBookmarks();
+        }
+    };
+    auto* remove = new QShortcut(QKeySequence::Delete, m_bookmarkList);
+    remove->setContext(Qt::WidgetShortcut);
+    connect(remove, &QShortcut::activated, this, removeCurrent);
+    connect(m_bookmarkList, &QWidget::customContextMenuRequested, this, [this, removeCurrent](QPoint pos) {
+        QTreeWidgetItem* item = m_bookmarkList->itemAt(pos);
+        if (!item)
+            return;
+        m_bookmarkList->setCurrentItem(item);
+        QMenu menu(this);
+        menu.addAction(tr("Rename"), this, [this, item] { m_bookmarkList->editItem(item, 0); });
+        menu.addAction(tr("Remove"), this, removeCurrent);
+        menu.exec(m_bookmarkList->viewport()->mapToGlobal(pos));
+    });
+    return m_bookmarkStack;
+}
+
+QString ReaderPane::sectionTitle(int page) const
+{
+    // The first section starting on the page, else the one the page is part of.
+    QString starting;
+    QString ongoing;
+    const std::function<void(const QModelIndex&)> walk = [&](const QModelIndex& parent) {
+        for (int row = 0; row < m_outline->rowCount(parent) && starting.isEmpty(); ++row) {
+            const QModelIndex index = m_outline->index(row, 0, parent);
+            const int at = index.data(int(QPdfBookmarkModel::Role::Page)).toInt();
+            const QString name = index.data(int(QPdfBookmarkModel::Role::Title)).toString().simplified();
+            if (at > page)
+                return;
+            if (at == page)
+                starting = name;
+            else
+                ongoing = name;
+            walk(index);
+        }
+    };
+    walk({});
+    const QString title = starting.isEmpty() ? ongoing : starting;
+    const QString label = m_doc->pageLabel(page);
+    const QString pageName = tr("Page %1").arg(label.isEmpty() ? QString::number(page + 1) : label);
+    return title.isEmpty() ? pageName : title;
+}
+
+void ReaderPane::toggleBookmark()
+{
+    if (!isLoaded())
+        return;
+    const int page = m_view->currentPage();
+    const QString label = m_doc->pageLabel(page).isEmpty() ? QString::number(page + 1) : m_doc->pageLabel(page);
+    if (m_bookmarked.contains(page)) {
+        m_db->removeBookmark(m_filePath, page);
+        showToast(tr("Bookmark on page %1 removed").arg(label));
+    } else {
+        m_db->saveBookmark(m_filePath, {page, sectionTitle(page)});
+        showToast(tr("Bookmarked page %1").arg(label));
+    }
+    refreshBookmarks();
+}
+
+void ReaderPane::refreshBookmarks()
+{
+    const QSignalBlocker block(m_bookmarkList);
+    m_bookmarkList->clear();
+    m_bookmarked.clear();
+    for (const DatabaseManager::Bookmark& bookmark : m_db->bookmarks(m_filePath)) {
+        if (bookmark.page < 0 || bookmark.page >= m_doc->pageCount())
+            continue;
+        const QString label = m_doc->pageLabel(bookmark.page);
+        auto* item = new QTreeWidgetItem(m_bookmarkList,
+                                         {bookmark.title, label.isEmpty() ? QString::number(bookmark.page + 1) : label});
+        item->setData(0, Qt::UserRole, bookmark.page);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        item->setForeground(1, QColor(0x8a, 0x8d, 0x95));
+        item->setToolTip(0, tr("Double-click to rename"));
+        m_bookmarked.insert(bookmark.page);
+    }
+    for (int i = 0; i < m_thumbs->count(); ++i)
+        m_thumbs->item(i)->setData(kBookmarkedRole, m_bookmarked.contains(i));
+    m_bookmarkEmpty->setText(tr("No bookmarks yet.\n\nPress %1 to bookmark the page you are on.")
+                                 .arg(Shortcuts::key(QStringLiteral("reader.bookmark")).toString(QKeySequence::NativeText)));
+    m_bookmarkStack->setCurrentIndex(m_bookmarked.isEmpty() ? 1 : 0);
+    if (isLoaded())
+        m_bookmarkButton->setChecked(m_bookmarked.contains(m_view->currentPage()));
 }
 
 void ReaderPane::requestVisibleThumbnails()
@@ -411,6 +611,27 @@ void ReaderPane::buildPill(QWidget* host)
         layout->addWidget(button);
         m_toolButtons << button;
     }
+
+    m_colorButton = new QToolButton(m_pill);
+    m_colorButton->setObjectName(QStringLiteral("readerPillButton"));
+    m_colorButton->setIconSize(QSize(18, 18));
+    m_colorButton->setAutoRaise(true);
+    m_colorButton->setCursor(Qt::PointingHandCursor);
+    m_colorButton->setFocusPolicy(Qt::NoFocus);
+    m_colorButton->setPopupMode(QToolButton::InstantPopup);
+    m_colorButton->setToolTip(tr("Color for new marks"));
+    auto* colors = new QMenu(m_colorButton);
+    for (int i = 0; i < ReaderStyle::markColors().size(); ++i) {
+        const ReaderStyle::Swatch swatch = ReaderStyle::markColors()[i];
+        QAction* action = colors->addAction(swatch.name, this, [this, color = swatch.color] { setMarkColor(color); });
+        action->setData(swatch.color);
+        const QString id = QStringLiteral("color.%1").arg(i + 1);
+        action->setShortcut(Shortcuts::key(id));
+        action->setShortcutContext(Qt::WidgetShortcut);
+        connect(Shortcuts::instance(), &Shortcuts::changed, action, [action, id] { action->setShortcut(Shortcuts::key(id)); });
+    }
+    m_colorButton->setMenu(colors);
+    layout->addWidget(m_colorButton);
 
     auto* divider = new QFrame(m_pill);
     divider->setObjectName(QStringLiteral("readerPillDivider"));
@@ -503,12 +724,34 @@ void ReaderPane::addPopoverAction(PopoverSlot slot, const QString& text, std::fu
         handler();
         m_popover->hide();
     });
+    addPopoverWidget(slot, button);
+}
+
+void ReaderPane::addPopoverWidget(PopoverSlot slot, QWidget* widget)
+{
+    widget->setParent(m_popover);
     int index = 0;
     while (index < m_popoverSlots.size() && m_popoverSlots[index] < slot)
         ++index;
     m_popoverSlots.insert(index, slot);
-    m_popoverLayout->insertWidget(index, button);
+    m_popoverLayout->insertWidget(index, widget);
     m_popover->adjustSize();
+}
+
+void ReaderPane::hidePopover()
+{
+    m_popover->hide();
+}
+
+void ReaderPane::setMarkColor(const QColor& color)
+{
+    m_markColor = color;
+    QSettings().setValue(QStringLiteral("reader/markColor"), color.name());
+    m_colorButton->setIcon(ReaderStyle::swatchIcon(color));
+    for (QAction* action : m_colorButton->menu()->actions())
+        action->setIcon(ReaderStyle::swatchIcon(action->data().value<QColor>(), action->data().value<QColor>() == color));
+    m_view->setOwnColor(color);
+    emit markColorChanged(color);
 }
 
 void ReaderPane::showPopover()
@@ -659,6 +902,14 @@ void ReaderPane::installShortcuts()
     bind(QStringLiteral("tool.note"), [this] { setTool(PageView::Tool::Note); });
     bind(QStringLiteral("tool.pen"), [this] { setTool(PageView::Tool::Pen); });
     bind(QStringLiteral("tool.eraser"), [this] { setTool(PageView::Tool::Eraser); });
+    for (int i = 0; i < ReaderStyle::markColors().size(); ++i) {
+        const ReaderStyle::Swatch swatch = ReaderStyle::markColors()[i];
+        bind(QStringLiteral("color.%1").arg(i + 1), [this, swatch] {
+            setMarkColor(swatch.color);
+            showToast(tr("New marks in %1").arg(swatch.name.toLower()));
+        });
+    }
+    bind(QStringLiteral("reader.bookmark"), [this] { toggleBookmark(); });
     bind(QStringLiteral("reader.help"), [this] { showShortcuts(); });
     fixed(QKeySequence::HelpContents, [this] { showShortcuts(); });
     bind(QStringLiteral("reader.outline"), [this] { toggleLeftDrawer(); });
@@ -711,6 +962,7 @@ void ReaderPane::toggleLeftDrawer()
 {
     m_leftDrawer->setVisible(!m_leftDrawer->isVisible());
     m_leftToggle->setChecked(m_leftDrawer->isVisible());
+    updatePageLabel();
     requestVisibleThumbnails();
 }
 
@@ -870,6 +1122,8 @@ void ReaderPane::updatePageLabel()
     const int page = m_view->currentPage();
     const QString label = m_doc->pageLabel(page);
     m_pageLabel->setText(tr("%1 / %2").arg(label.isEmpty() ? QString::number(page + 1) : label).arg(m_doc->pageCount()));
+    m_bookmarkButton->setChecked(m_bookmarked.contains(page));
+    m_bookmarkButton->setEnabled(true);
     if (m_leftDrawer->isVisible() && m_thumbs->currentRow() != page) {
         QSignalBlocker block(m_thumbs);
         m_thumbs->setCurrentRow(page);

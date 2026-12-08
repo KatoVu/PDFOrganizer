@@ -606,6 +606,41 @@ bool DatabaseManager::saveReadingPosition(const QString& filePath, const Reading
     return q.exec();
 }
 
+QList<DatabaseManager::Bookmark> DatabaseManager::bookmarks(const QString& filePath) const
+{
+    QList<Bookmark> list;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT page, title FROM bookmarks WHERE path = :p ORDER BY page"));
+    q.bindValue(QStringLiteral(":p"), filePath);
+    if (q.exec()) {
+        while (q.next())
+            list.append({q.value(0).toInt(), q.value(1).toString()});
+    }
+    return list;
+}
+
+bool DatabaseManager::saveBookmark(const QString& filePath, const Bookmark& bookmark)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral(
+        "INSERT INTO bookmarks (path, page, title, created_at) VALUES (:p, :page, :title, :at) "
+        "ON CONFLICT(path, page) DO UPDATE SET title = excluded.title"));
+    q.bindValue(QStringLiteral(":p"), filePath);
+    q.bindValue(QStringLiteral(":page"), bookmark.page);
+    q.bindValue(QStringLiteral(":title"), bookmark.title);
+    q.bindValue(QStringLiteral(":at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    return q.exec();
+}
+
+bool DatabaseManager::removeBookmark(const QString& filePath, int page)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("DELETE FROM bookmarks WHERE path = :p AND page = :page"));
+    q.bindValue(QStringLiteral(":p"), filePath);
+    q.bindValue(QStringLiteral(":page"), page);
+    return q.exec();
+}
+
 // ── Tag assignments ───────────────────────────────────────────────────────────
 
 bool DatabaseManager::setFileTags(int pdfId, const QStringList& tags)

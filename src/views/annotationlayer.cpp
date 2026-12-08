@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
@@ -18,6 +19,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QShortcut>
+#include <QToolButton>
 
 AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiClient* api, const QString& fileUuid)
     : QObject(pane)
@@ -38,15 +40,37 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
     m_avatars->hide();
     pane->stripExtras()->addWidget(m_avatars);
 
-    pane->addPopoverAction(ReaderPane::HighlightSlot, tr("Highlight"), [this, view] {
-        Annotation mark;
-        mark.kind = QStringLiteral("highlight");
-        mark.page = view->selectionPage();
-        mark.geometry = view->selectionShapes();
-        mark.quote = view->selectedText();
-        view->clearSelection();
-        add(mark);
-    });
+    auto* swatches = new QWidget;
+    auto* swatchLayout = new QHBoxLayout(swatches);
+    swatchLayout->setContentsMargins(2, 0, 4, 0);
+    swatchLayout->setSpacing(0);
+    for (int i = 0; i < ReaderStyle::markColors().size(); ++i) {
+        const ReaderStyle::Swatch swatch = ReaderStyle::markColors()[i];
+        auto* button = new QToolButton(swatches);
+        button->setObjectName(QStringLiteral("readerSwatch"));
+        button->setIcon(ReaderStyle::swatchIcon(swatch.color));
+        button->setIconSize(QSize(18, 18));
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFocusPolicy(Qt::NoFocus);
+        Shortcuts::tip(button, tr("Highlight in %1").arg(swatch.name.toLower()), QStringLiteral("color.%1").arg(i + 1));
+        connect(button, &QToolButton::clicked, this, [this, view, color = swatch.color] {
+            m_pane->setMarkColor(color);
+            Annotation mark;
+            mark.kind = QStringLiteral("highlight");
+            mark.page = view->selectionPage();
+            mark.geometry = view->selectionShapes();
+            mark.quote = view->selectedText();
+            view->clearSelection();
+            add(mark);
+        });
+        swatchLayout->addWidget(button);
+    }
+    auto* divider = new QFrame(swatches);
+    divider->setObjectName(QStringLiteral("readerPopoverDivider"));
+    divider->setFixedSize(1, 18);
+    swatchLayout->addSpacing(4);
+    swatchLayout->addWidget(divider);
+    pane->addPopoverWidget(ReaderPane::HighlightSlot, swatches);
     pane->addPopoverAction(ReaderPane::CommentSlot, tr("Comment"), [this] { commentOnSelection(); });
 
     connect(view, &PageView::markRequested, this,
@@ -160,6 +184,14 @@ void AnnotationLayer::showMarkMenu(const QString& id, QPoint globalPos)
     menu.addAction(mark.body.isEmpty() ? tr("Comment") : tr("Open thread"), this, [this, id] { activate(id, false); });
     if (!mark.quote.isEmpty())
         menu.addAction(tr("Copy text"), this, [quote = mark.quote] { QApplication::clipboard()->setText(quote); });
+    if (m_store->canEdit(mark) && mark.isAnchored()) {
+        QMenu* colors = menu.addMenu(tr("Color"));
+        const QColor current = mark.color.isEmpty() ? QColor() : QColor(mark.color);
+        for (const ReaderStyle::Swatch& swatch : ReaderStyle::markColors()) {
+            colors->addAction(ReaderStyle::swatchIcon(swatch.color, swatch.color == current), swatch.name, this,
+                              [this, id, color = swatch.color] { m_store->setColor(id, color.name()); });
+        }
+    }
     if (m_store->canEdit(mark)) {
         menu.addSeparator();
         QAction* remove = menu.addAction(tr("Delete"), this, [this, id] { removeMark(id); });
@@ -192,6 +224,8 @@ void AnnotationLayer::add(Annotation annotation)
 {
     m_touched = true;
     annotation.fileUuid = m_uuid;
+    if (!annotation.isReply() && annotation.color.isEmpty())
+        annotation.color = m_pane->markColor().name();
     const QString id = m_store->create(annotation);
     if (!id.isEmpty() && !annotation.isReply() && !annotation.body.isEmpty())
         activate(id, false);
@@ -202,10 +236,10 @@ void AnnotationLayer::refresh()
     const QList<Annotation> rows = m_store->forFile(m_uuid);
     m_panel->setRows(rows);
 
-    QSet<QString> discussed;
+    QHash<QString, int> replies;
     for (const Annotation& a : rows) {
         if (a.isReply())
-            discussed.insert(a.parentClientId);
+            ++replies[a.parentClientId];
     }
     QList<PageMark> marks;
     for (const Annotation& a : rows) {
@@ -225,10 +259,10 @@ void AnnotationLayer::refresh()
         }
         mark.color = a.color.isEmpty() ? ReaderStyle::authorColor(a.authorId) : QColor(a.color);
         mark.mine = m_store->canEdit(a);
-        mark.hasThread = !a.body.isEmpty() || discussed.contains(a.clientId);
+        mark.comments = (a.body.isEmpty() ? 0 : 1) + replies.value(a.clientId);
+        mark.hasThread = mark.comments > 0;
         marks << mark;
     }
-    m_pane->view()->setOwnColor(ReaderStyle::authorColor(m_store->currentUserId()));
     m_pane->view()->setMarks(marks);
     updateStatus();
 }

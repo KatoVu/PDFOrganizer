@@ -106,6 +106,16 @@ public:
     ReadingPosition readingPosition(const QString& filePath) const;
     bool            saveReadingPosition(const QString& filePath, const ReadingPosition& position);
 
+    struct Bookmark
+    {
+        int     page = 0;
+        QString title;
+    };
+    /// A file's bookmarks in page order. Kept on this machine only.
+    QList<Bookmark> bookmarks(const QString& filePath) const;
+    bool            saveBookmark(const QString& filePath, const Bookmark& bookmark);
+    bool            removeBookmark(const QString& filePath, int page);
+
     // ── Tag assignments ───────────────────────────────────────────────────────
     bool            setFileTags (int fileId, const QStringList& tags);
     QStringList     getFileTags (int fileId)            const;

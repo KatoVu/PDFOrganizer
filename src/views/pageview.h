@@ -23,6 +23,7 @@ struct PageMark
     QColor           color;
     bool             mine = false;
     bool             hasThread = false;
+    int              comments = 0;    ///< messages in its thread, shown on its marker
 };
 
 class PageView : public QAbstractScrollArea
@@ -121,7 +122,9 @@ private:
     void   paintMarks(QPainter& painter, int page, const QRectF& rect);
     void   paintSearchHits(QPainter& painter, int page, const QRectF& rect);
     QRectF markBounds(const PageMark& mark, const QRectF& rect) const;
-    QPointF threadPip(const PageMark& mark, const QRectF& rect) const;
+    /// Where each thread's marker sits in the margin beside @p page, nudged apart so none overlap.
+    QHash<QString, QRectF> threadMarkers(int page, const QRectF& rect) const;
+    void paintBubble(QPainter& painter, const QRectF& box, const PageMark& mark, bool loud) const;
 
     QPointer<QPdfDocument>    m_doc;
     QThreadPool*              m_pool = nullptr;

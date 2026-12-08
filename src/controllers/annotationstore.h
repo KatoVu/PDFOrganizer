@@ -45,6 +45,7 @@ public:
     /// Fill in identity, author and time, save, and start sending it.
     QString create(Annotation annotation);
     void    edit(const QString& clientId, const QString& body);
+    void    setColor(const QString& clientId, const QString& color);
     void    remove(const QString& clientId);
     void    setResolved(const QString& clientId, bool resolved);
 

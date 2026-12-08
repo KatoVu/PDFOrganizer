@@ -160,6 +160,8 @@ QPainterPath pathFor(Icon which)
         p.addPath(polyline({{3.5, 3.5}, {11.5, 3.5}, {20.5, 12.5}, {12.5, 20.5}, {3.5, 11.5}}, true));
         p.addEllipse(QPointF(8, 8), 1.3, 1.3);
         return p;
+    case Icon::Bookmark:
+        return polyline({{6.5, 3.5}, {17.5, 3.5}, {17.5, 20.5}, {12, 16}, {6.5, 20.5}}, true);
     }
     return p;
 }
@@ -195,7 +197,7 @@ public:
         painter->scale(side / 24.0, side / 24.0);
         QPen pen(colorFor(mode, state), 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         painter->setPen(pen);
-        painter->setBrush(Qt::NoBrush);
+        painter->setBrush(m_which == Icon::Bookmark && state == QIcon::On ? QBrush(pen.color()) : Qt::NoBrush);
         painter->drawPath(pathFor(m_which));
         painter->restore();
     }
@@ -245,6 +247,40 @@ QColor authorColor(int userId)
     return hues[(static_cast<quint32>(userId) * 2654435761u >> 16) % 8];
 }
 
+const QList<Swatch>& markColors()
+{
+    static const QList<Swatch> colors{
+        {QObject::tr("Yellow"), QColor(0xff, 0xd4, 0x00)},
+        {QObject::tr("Red"), QColor(0xff, 0x66, 0x66)},
+        {QObject::tr("Green"), QColor(0x5f, 0xb2, 0x36)},
+        {QObject::tr("Blue"), QColor(0x2e, 0xa8, 0xe5)},
+        {QObject::tr("Purple"), QColor(0xa2, 0x8a, 0xe5)},
+    };
+    return colors;
+}
+
+QIcon swatchIcon(const QColor& color, bool current)
+{
+    QIcon icon;
+    for (const qreal scale : {1.0, 2.0}) {
+        QPixmap pix(QSize(18, 18) * scale);
+        pix.setDevicePixelRatio(scale);
+        pix.fill(Qt::transparent);
+        QPainter painter(&pix);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (current) {
+            painter.setPen(QPen(QColor(0xe0, 0xe3, 0xe8), 1.5));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(QRectF(1, 1, 16, 16));
+        }
+        painter.setPen(QPen(color.darker(130), 1));
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(4, 4, 10, 10));
+        icon.addPixmap(pix);
+    }
+    return icon;
+}
+
 QString styleSheet()
 {
     return QStringLiteral(R"(
@@ -290,6 +326,14 @@ QString styleSheet()
             color: #e0e3e8;
         }
         QPushButton#readerPopoverButton:hover { background: #2b4060; color: #ffffff; }
+        QToolButton#readerSwatch {
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 3px;
+        }
+        QToolButton#readerSwatch:hover { background: #33363c; }
+        QFrame#readerPopoverDivider { background: #3a3d42; }
         QFrame#readerSearch QLineEdit {
             background: transparent;
             border: none;
@@ -325,7 +369,9 @@ QString styleSheet()
             padding: 1px 6px;
             font-size: 8pt;
         }
-        QTabWidget#readerDrawer::pane { border: none; }
+        QTabWidget#readerDrawer { background: #1b1d21; }
+        QTabWidget#readerDrawer::pane { border: none; border-right: 1px solid #2d3035; }
+        QTabWidget#readerDrawer QTabBar { background: #1b1d21; }
         QTabWidget#readerDrawer QTabBar::tab {
             background: transparent;
             color: #8a8d95;
@@ -338,14 +384,20 @@ QString styleSheet()
             border-bottom: 2px solid #4d8eff;
         }
         QTabWidget#readerDrawer QTabBar::tab:hover { color: #e0e3e8; }
-        QTreeView#readerOutline {
-            background: #1e2024;
+        QTreeView#readerOutline, QListWidget#readerThumbs, QTreeWidget#readerBookmarks {
+            background: #1b1d21;
             border: none;
             outline: none;
         }
-        QTreeView#readerOutline::item { padding: 4px 2px; color: #b0b3b8; }
-        QTreeView#readerOutline::item:hover { color: #e0e3e8; }
-        QTreeView#readerOutline::item:selected { background: #2b4060; color: #e0e3e8; }
+        QTabWidget#readerDrawer QStackedWidget, QTabWidget#readerDrawer QLabel#readerEmpty { background: #1b1d21; }
+        QTreeView#readerOutline::item, QTreeWidget#readerBookmarks::item { padding: 5px 4px; color: #b0b3b8; }
+        QTreeView#readerOutline::item:hover, QTreeWidget#readerBookmarks::item:hover { color: #e0e3e8; }
+        QTreeView#readerOutline::item:selected, QTreeWidget#readerBookmarks::item:selected {
+            background: #2b4060;
+            color: #e0e3e8;
+        }
+        QTreeWidget#readerBookmarks { padding: 4px 6px; }
+        QTreeWidget#readerBookmarks QLineEdit { background: #27292e; border: 1px solid #4d8eff; padding: 1px 3px; }
         QLabel#readerEmpty { color: #8a8d95; padding: 16px; }
         QTabWidget#readerTabs::pane { border: none; }
         QTabWidget#readerTabs QTabBar::tab {
