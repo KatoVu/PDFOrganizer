@@ -7,6 +7,7 @@
 
 #include "api/apitypes.h"
 
+class DetailSection;
 class QLineEdit;
 class QToolBar;
 class QLabel;
@@ -584,6 +585,9 @@ private:
     QLabel*          m_detailTitle = nullptr;
     QLabel*          m_detailMeta  = nullptr;
     QLabel*          m_detailInfo  = nullptr;
+    QLabel*          m_detailTags  = nullptr;
+    DetailSection*   m_tagsSection = nullptr;
+    DetailSection*   m_notesSection = nullptr;
     QWidget*         m_signInCard  = nullptr;
     QWidget*         m_groupBlock  = nullptr;
     QWidget*         m_inviteRow   = nullptr;

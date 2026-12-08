@@ -19,6 +19,7 @@ enum class Icon {
     Close,
     Up,
     Down,
+    Right,
     Focus,
     More,
     Comments,

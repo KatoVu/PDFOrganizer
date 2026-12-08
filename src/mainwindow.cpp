@@ -34,6 +34,7 @@
 #include "utils/shortcuts.h"
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
+#include "views/detailsection.h"
 #include "views/paperpanel.h"
 #include "views/graphpanel.h"
 #include "views/readerpane.h"
@@ -3025,6 +3026,7 @@ void MainWindow::drawNotes() {
   const QString uuid = m_selectedFilePath.isEmpty()
                            ? QString()
                            : m_db->fileUuid(m_selectedFilePath);
+  int shown = 0;
   if (!uuid.isEmpty()) {
     // Comments only: bare highlights and drawings live on the page.
     const QList<Annotation> rows = m_store->forFile(uuid);
@@ -3036,8 +3038,19 @@ void MainWindow::drawNotes() {
             return a.parentClientId == note.clientId;
           });
       m_notesLayout->addWidget(buildNoteBubble(note, int(replies)));
+      ++shown;
     }
   }
+  if (shown == 0) {
+    auto *empty = new QLabel(
+        QStringLiteral("No notes yet. Comments written in the reader show up "
+                       "here too."),
+        m_notesSection);
+    empty->setObjectName(QStringLiteral("detailMeta"));
+    empty->setWordWrap(true);
+    m_notesLayout->addWidget(empty);
+  }
+  m_notesSection->setCount(shown ? QString::number(shown) : QString());
   m_notesLayout->addStretch();
 }
 
@@ -3059,7 +3072,7 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
   QFont hfont = header->font();
   hfont.setBold(true);
   header->setFont(hfont);
-  header->setStyleSheet(QStringLiteral("color: #9fb3ff; font-size: 9pt;"));
+  header->setStyleSheet(QStringLiteral("color: #e0e3e8; font-size: 9pt;"));
   headerRow->addWidget(header);
   headerRow->addStretch();
 
@@ -3090,8 +3103,8 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
       quote = quote.left(160).trimmed() + QStringLiteral("…");
     auto *quoteLabel = new QLabel(QStringLiteral("“%1”").arg(quote), bubble);
     quoteLabel->setWordWrap(true);
-    quoteLabel->setStyleSheet(
-        QStringLiteral("color: #8a8d95; font-style: italic;"));
+    quoteLabel->setStyleSheet(QStringLiteral(
+        "color: #c9ccd2; background: #2a2d33; border-radius: 5px; padding: 5px 8px;"));
     bl->addWidget(quoteLabel);
   }
 
@@ -3127,8 +3140,8 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
   }
 
   bubble->setStyleSheet(QStringLiteral(
-      "QWidget#noteBubble { background: rgba(77,142,255,0.08); border: 1px "
-      "solid rgba(77,142,255,0.14); border-radius: 8px; }"));
+      "QWidget#noteBubble { background: #24262b; border: 1px solid #2b2e33; "
+      "border-radius: 8px; } QWidget#noteBubble QLabel { background: transparent; }"));
   return bubble;
 }
 
@@ -4398,12 +4411,6 @@ QWidget *MainWindow::buildDetailPane() {
   root->setContentsMargins(16, 16, 16, 16);
   root->setSpacing(6);
 
-  auto sectionTitle = [](const QString &text, QWidget *parent) {
-    auto *label = new QLabel(text, parent);
-    label->setObjectName(QStringLiteral("sectionLabel"));
-    return label;
-  };
-
   // ── The paper ─────────────────────────────────────────────────────────────
   m_detailHint = new QLabel(pane);
   m_detailHint->setObjectName(QStringLiteral("detailHint"));
@@ -4435,12 +4442,11 @@ QWidget *MainWindow::buildDetailPane() {
   openBtn->setToolTip(QStringLiteral(
       "Read it here, with the group's highlights and notes (Enter)"));
   auto *revealBtn = new QPushButton(QStringLiteral("Show in Folder"), m_fileBlock);
-  auto *tagsBtn = new QPushButton(QStringLiteral("Tags…"), m_fileBlock);
   actions->addWidget(openBtn);
   actions->addWidget(revealBtn);
-  actions->addWidget(tagsBtn);
   actions->addStretch();
   fileLayout->addLayout(actions);
+  fileLayout->addSpacing(4);
   connect(openBtn, &QPushButton::clicked, this, [this]() {
     if (!m_selectedFilePath.isEmpty())
       onFileActivated(m_selectedFilePath);
@@ -4449,17 +4455,42 @@ QWidget *MainWindow::buildDetailPane() {
     if (!m_selectedFilePath.isEmpty())
       PdfOpener::reveal(m_selectedFilePath);
   });
-  connect(tagsBtn, &QPushButton::clicked, this, [this]() {
-    if (!m_selectedFilePath.isEmpty())
-      onEditTagsRequested(m_selectedFilePath);
-  });
 
-  m_detailInfo = new QLabel(m_fileBlock);
+  const auto headerButton = [](const QString &text, const QString &tip,
+                               QWidget *parent) {
+    auto *button = new QPushButton(text, parent);
+    button->setObjectName(QStringLiteral("detailSectionAction"));
+    button->setCursor(Qt::PointingHandCursor);
+    button->setToolTip(tip);
+    return button;
+  };
+
+  auto *info = new DetailSection(QStringLiteral("info"), QStringLiteral("Info"),
+                                 m_fileBlock);
+  m_detailInfo = new QLabel(info);
   m_detailInfo->setObjectName(QStringLiteral("detailInfo"));
   m_detailInfo->setWordWrap(true);
   m_detailInfo->setTextFormat(Qt::RichText);
   m_detailInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  fileLayout->addWidget(m_detailInfo);
+  info->body()->addWidget(m_detailInfo);
+  fileLayout->addWidget(info);
+
+  m_tagsSection = new DetailSection(QStringLiteral("tags"),
+                                    QStringLiteral("Tags"), m_fileBlock);
+  auto *tagsBtn = headerButton(QStringLiteral("Edit"),
+                               QStringLiteral("Add or remove this paper's tags"),
+                               m_tagsSection);
+  m_tagsSection->actions()->addWidget(tagsBtn);
+  m_detailTags = new QLabel(m_tagsSection);
+  m_detailTags->setObjectName(QStringLiteral("detailTags"));
+  m_detailTags->setWordWrap(true);
+  m_detailTags->setTextFormat(Qt::RichText);
+  m_tagsSection->body()->addWidget(m_detailTags);
+  fileLayout->addWidget(m_tagsSection);
+  connect(tagsBtn, &QPushButton::clicked, this, [this]() {
+    if (!m_selectedFilePath.isEmpty())
+      onEditTagsRequested(m_selectedFilePath);
+  });
   root->addWidget(m_fileBlock);
 
   // ── Signed out: one invitation instead of a wall of disabled controls ─────
@@ -4491,35 +4522,11 @@ QWidget *MainWindow::buildDetailPane() {
   // ── Group ─────────────────────────────────────────────────────────────────
   // Not a picker: the file's folder decides its group, so this only reports
   // which group that is and who is in it.
-  m_groupBlock = new QWidget(pane);
-  auto *groupLayout = new QVBoxLayout(m_groupBlock);
-  groupLayout->setContentsMargins(0, 16, 0, 0);
-  groupLayout->setSpacing(6);
-  groupLayout->addWidget(sectionTitle(QStringLiteral("GROUP"), m_groupBlock));
-
-  m_groupHeader = new QLabel(m_groupBlock);
-  m_groupHeader->setObjectName(QStringLiteral("groupName"));
-  m_groupHeader->setWordWrap(true);
-  groupLayout->addWidget(m_groupHeader);
-
-  m_groupMeta = new QLabel(m_groupBlock);
-  m_groupMeta->setObjectName(QStringLiteral("detailMeta"));
-  m_groupMeta->setWordWrap(true);
-  groupLayout->addWidget(m_groupMeta);
-
-  // The code that lets someone else join this group. Shown rather than hidden
-  // behind a dialog, because handing it to a teammate is the whole workflow.
-  m_shareCodeLabel = new QLabel(m_groupBlock);
-  m_shareCodeLabel->setObjectName(QStringLiteral("shareCode"));
-  m_shareCodeLabel->setWordWrap(true);
-  m_shareCodeLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  groupLayout->addWidget(m_shareCodeLabel);
-
-  auto *groupRow = new QHBoxLayout;
-  groupRow->setSpacing(6);
-  m_syncBtn = new QPushButton(QStringLiteral("Sync"), m_groupBlock);
-  m_shareBtn = new QPushButton(QStringLiteral("Copy Code"), m_groupBlock);
-  auto *moreBtn = new QToolButton(m_groupBlock);
+  auto *groupSection = new DetailSection(QStringLiteral("group"),
+                                         QStringLiteral("Group"), pane);
+  m_groupBlock = groupSection;
+  QVBoxLayout *groupLayout = groupSection->body();
+  auto *moreBtn = new QToolButton(groupSection);
   moreBtn->setObjectName(QStringLiteral("detailMore"));
   moreBtn->setIcon(ReaderStyle::icon(ReaderStyle::Icon::More));
   moreBtn->setPopupMode(QToolButton::InstantPopup);
@@ -4534,23 +4541,51 @@ QWidget *MainWindow::buildDetailPane() {
   m_rotateCodeAction = groupMenu->addAction(QStringLiteral("Replace Share Code…"));
   m_deleteGroupAction = groupMenu->addAction(QStringLiteral("Delete for Everyone…"));
   moreBtn->setMenu(groupMenu);
+  groupSection->actions()->addWidget(moreBtn);
+
+  m_groupHeader = new QLabel(groupSection);
+  m_groupHeader->setObjectName(QStringLiteral("groupName"));
+  m_groupHeader->setWordWrap(true);
+  groupLayout->addWidget(m_groupHeader);
+
+  m_groupMeta = new QLabel(groupSection);
+  m_groupMeta->setObjectName(QStringLiteral("detailMeta"));
+  m_groupMeta->setWordWrap(true);
+  groupLayout->addWidget(m_groupMeta);
+
+  // The code that lets someone else join this group. Shown rather than hidden
+  // behind a dialog, because handing it to a teammate is the whole workflow.
+  auto *codeRow = new QHBoxLayout;
+  codeRow->setSpacing(6);
+  m_shareCodeLabel = new QLabel(groupSection);
+  m_shareCodeLabel->setObjectName(QStringLiteral("shareCode"));
+  m_shareCodeLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  m_shareBtn = new QPushButton(QStringLiteral("Copy"), groupSection);
+  m_shareBtn->setObjectName(QStringLiteral("detailSectionAction"));
+  m_shareBtn->setCursor(Qt::PointingHandCursor);
+  codeRow->addWidget(m_shareCodeLabel, 1);
+  codeRow->addWidget(m_shareBtn);
+  groupLayout->addLayout(codeRow);
+
+  auto *groupRow = new QHBoxLayout;
+  groupRow->setSpacing(6);
+  m_syncBtn = new QPushButton(QStringLiteral("Sync"), groupSection);
   groupRow->addWidget(m_syncBtn);
-  groupRow->addWidget(m_shareBtn);
-  groupRow->addWidget(moreBtn);
   groupRow->addStretch();
   groupLayout->addLayout(groupRow);
 
-  m_membersTitle = sectionTitle(QStringLiteral("MEMBERS"), m_groupBlock);
-  groupLayout->addSpacing(10);
+  m_membersTitle = new QLabel(QStringLiteral("Members"), groupSection);
+  m_membersTitle->setObjectName(QStringLiteral("detailSubhead"));
+  groupLayout->addSpacing(4);
   groupLayout->addWidget(m_membersTitle);
-  auto *memberBody = new QWidget(m_groupBlock);
+  auto *memberBody = new QWidget(groupSection);
   m_membersLayout = new QVBoxLayout(memberBody);
   m_membersLayout->setContentsMargins(0, 0, 0, 0);
   m_membersLayout->setSpacing(2);
   m_membersLayout->addStretch();
   groupLayout->addWidget(memberBody);
 
-  m_inviteRow = new QWidget(m_groupBlock);
+  m_inviteRow = new QWidget(groupSection);
   auto *inviteLayout = new QHBoxLayout(m_inviteRow);
   inviteLayout->setContentsMargins(0, 4, 0, 0);
   inviteLayout->setSpacing(6);
@@ -4560,26 +4595,28 @@ QWidget *MainWindow::buildDetailPane() {
   inviteLayout->addWidget(m_inviteEdit, 1);
   inviteLayout->addWidget(m_inviteBtn);
   groupLayout->addWidget(m_inviteRow);
-  root->addWidget(m_groupBlock);
+  root->addSpacing(4);
+  root->addWidget(groupSection);
 
   // ── Notes ─────────────────────────────────────────────────────────────────
-  m_notesBlock = new QWidget(pane);
-  auto *notesLayout = new QVBoxLayout(m_notesBlock);
-  notesLayout->setContentsMargins(0, 16, 0, 0);
-  notesLayout->setSpacing(6);
-  notesLayout->addWidget(sectionTitle(QStringLiteral("NOTES"), m_notesBlock));
-  m_noteEdit = new QTextEdit(m_notesBlock);
+  // What the group has said about the paper first, then a place to add to it.
+  m_notesSection = new DetailSection(QStringLiteral("notes"),
+                                     QStringLiteral("Notes"), pane);
+  m_notesBlock = m_notesSection;
+  QVBoxLayout *notesLayout = m_notesSection->body();
+  auto *noteBody = new QWidget(m_notesSection);
+  m_notesLayout = new QVBoxLayout(noteBody);
+  m_notesLayout->setContentsMargins(0, 0, 0, 0);
+  m_notesLayout->setSpacing(8);
+  m_notesLayout->addStretch();
+  notesLayout->addWidget(noteBody);
+  m_noteEdit = new QTextEdit(m_notesSection);
   m_noteEdit->setPlaceholderText(QStringLiteral("Add a note…"));
   m_noteEdit->setMaximumHeight(80);
   notesLayout->addWidget(m_noteEdit);
-  m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), m_notesBlock);
+  m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), m_notesSection);
   notesLayout->addWidget(m_addNoteBtn, 0, Qt::AlignRight);
-  auto *noteBody = new QWidget(m_notesBlock);
-  m_notesLayout = new QVBoxLayout(noteBody);
-  m_notesLayout->setContentsMargins(0, 0, 0, 0);
-  m_notesLayout->addStretch();
-  notesLayout->addWidget(noteBody);
-  root->addWidget(m_notesBlock);
+  root->addWidget(m_notesSection);
   root->addStretch();
 
   connect(m_renameGroupAction, &QAction::triggered, this,
@@ -4656,10 +4693,6 @@ void MainWindow::refreshDetailPane() {
           .arg(key, value);
     };
     QString rows;
-    rows += row(QStringLiteral("Tags"),
-                file.tags.isEmpty()
-                    ? QStringLiteral("<span style='color:#8a8d95;'>None yet</span>")
-                    : file.tags.join(QStringLiteral(", ")).toHtmlEscaped());
     rows += row(QStringLiteral("Opened"),
                 file.lastOpened.isValid() ? PdfModel::relativeDate(file.lastOpened)
                                           : QStringLiteral("Never"));
@@ -4670,6 +4703,17 @@ void MainWindow::refreshDetailPane() {
       rows += row(QStringLiteral("Sharing"), state);
     m_detailInfo->setText(QStringLiteral("<table cellspacing='0' cellpadding='0'>%1</table>").arg(rows));
     m_detailInfo->setToolTip(file.filePath);
+
+    QStringList chips;
+    for (const QString &tag : file.tags)
+      chips << QStringLiteral("<span style='background:#2b2e34; color:#d4d7dc;'>&nbsp;%1&nbsp;</span>")
+                   .arg(tag.toHtmlEscaped());
+    m_detailTags->setText(
+        chips.isEmpty()
+            ? QStringLiteral("<span style='color:#8a8d95;'>No tags yet. Edit adds some.</span>")
+            : QStringLiteral("<div style='line-height:170%;'>%1</div>")
+                  .arg(chips.join(QStringLiteral("&nbsp; "))));
+    m_tagsSection->setCount(chips.isEmpty() ? QString() : QString::number(chips.size()));
   }
 
   m_signInCard->setVisible(!online);
@@ -4697,7 +4741,7 @@ void MainWindow::refreshDetailPane() {
   // Any member may pass the code on — it is how the group grows, and the owner
   // has no way to hand it out privately anyway once someone has joined.
   const bool shareable = group.isShareable();
-  m_shareBtn->setEnabled(shareable);
+  m_shareBtn->setVisible(shareable);
   m_shareBtn->setToolTip(
       shareable ? QStringLiteral("Copy '%1's share code — anyone with it can "
                                  "join and sync this folder")
@@ -4706,7 +4750,8 @@ void MainWindow::refreshDetailPane() {
   m_rotateCodeAction->setEnabled(shareable && isOwner);
   m_shareCodeLabel->setVisible(shareable);
   m_shareCodeLabel->setText(
-      shareable ? QStringLiteral("Share code  %1").arg(group.shareCode)
+      shareable ? QStringLiteral("<span style='color:#8a8d95;'>Code</span>&nbsp;&nbsp;%1")
+                      .arg(group.shareCode.toHtmlEscaped())
                 : QString{});
   m_shareCodeLabel->setToolTip(
       shareable ? QStringLiteral("Anyone who has this code can join the group.")
@@ -4781,19 +4826,20 @@ void MainWindow::refreshGroupHeader() {
     return;
   }
 
-  m_groupHeader->setText(QStringLiteral("%1  ·  %2")
-                             .arg(breakableText(group.name),
-                                  group.isOwner()
-                                      ? QStringLiteral("you created it")
-                                      : QStringLiteral("you're a member")));
+  m_groupHeader->setText(breakableText(group.name));
   m_groupHeader->setToolTip(group.name);
-  // Subdirectories are groups of their own, so say what this count covers.
   m_groupMeta->setText(
-      QStringLiteral("from %1\n%2 file(s) shared — subfolders are their own "
-                     "groups")
-          .arg(breakableText(folder))
-          .arg(group.fileCount));
-  m_groupMeta->setToolTip(folder);
+      QStringLiteral("%1  ·  %2")
+          .arg(group.isOwner() ? QStringLiteral("You created it")
+                               : QStringLiteral("You're a member"),
+               group.fileCount == 1
+                   ? QStringLiteral("1 paper shared")
+                   : QStringLiteral("%1 papers shared").arg(group.fileCount)));
+  // Subdirectories are groups of their own, so say what this count covers.
+  m_groupMeta->setToolTip(
+      QStringLiteral("The PDFs directly in %1. Its subfolders are groups of "
+                     "their own.")
+          .arg(folder));
   m_groupLabel->setText(QStringLiteral("Group: %1").arg(group.name));
 }
 
@@ -4811,7 +4857,7 @@ void MainWindow::refreshMembers() {
   const ApiGroup group = activeGroup();
   if (!group.isValid() || !m_api->isAuthenticated()) {
     m_members.clear();
-    m_membersTitle->setText(QStringLiteral("MEMBERS"));
+    m_membersTitle->setText(QStringLiteral("Members"));
     m_membersLayout->addStretch();
     return;
   }
@@ -4831,7 +4877,7 @@ void MainWindow::refreshMembers() {
 
     const ApiGroup current = activeGroup();
     m_membersTitle->setText(
-        QStringLiteral("MEMBERS (%1)").arg(m_members.size()));
+        QStringLiteral("Members  ·  %1").arg(m_members.size()));
     for (const ApiMember &member : m_members)
       m_membersLayout->addWidget(buildMemberRow(member, current));
 
@@ -4842,25 +4888,47 @@ void MainWindow::refreshMembers() {
 QWidget *MainWindow::buildMemberRow(const ApiMember &member,
                                     const ApiGroup &group) {
   auto *row = new QWidget;
+  row->setObjectName(QStringLiteral("memberRow"));
   auto *rl = new QHBoxLayout(row);
-  rl->setContentsMargins(2, 2, 2, 2);
-  rl->setSpacing(6);
+  rl->setContentsMargins(0, 3, 0, 3);
+  rl->setSpacing(8);
 
-  auto *who = new QLabel(
-      QStringLiteral("%1  <%2>").arg(member.displayName, member.email), row);
-  who->setToolTip(QStringLiteral("Joined %1")
+  const QString name =
+      member.displayName.isEmpty() ? member.email : member.displayName;
+  auto *avatar = new QLabel(name.left(1).toUpper(), row);
+  avatar->setObjectName(QStringLiteral("memberAvatar"));
+  avatar->setFixedSize(24, 24);
+  avatar->setAlignment(Qt::AlignCenter);
+  avatar->setStyleSheet(QStringLiteral("background: %1;")
+                            .arg(ReaderStyle::authorColor(member.userId).name()));
+  rl->addWidget(avatar, 0, Qt::AlignTop);
+
+  // Name over address, so a long address wraps instead of pushing the role off the pane.
+  auto *who = new QVBoxLayout;
+  who->setSpacing(0);
+  auto *nameLabel = new QLabel(name, row);
+  nameLabel->setObjectName(QStringLiteral("memberName"));
+  auto *email = new QLabel(member.email, row);
+  email->setObjectName(QStringLiteral("detailMeta"));
+  email->setWordWrap(true);
+  email->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  who->addWidget(nameLabel);
+  if (member.email != name)
+    who->addWidget(email);
+  else
+    email->hide();
+  row->setToolTip(QStringLiteral("Joined %1")
                       .arg(member.joinedAt.toLocalTime().toString(
                           QStringLiteral("yyyy-MM-dd"))));
-  rl->addWidget(who);
-  rl->addStretch();
+  rl->addLayout(who, 1);
 
-  auto *role = new QLabel(member.isOwner() ? QStringLiteral("owner")
-                                           : QStringLiteral("member"),
+  auto *role = new QLabel(member.isOwner() ? QStringLiteral("Owner")
+                                           : QStringLiteral("Member"),
                           row);
   role->setStyleSheet(member.isOwner()
                           ? QStringLiteral("color: #9fb3ff; font-size: 8pt;")
                           : QStringLiteral("color: #6a6d75; font-size: 8pt;"));
-  rl->addWidget(role);
+  rl->addWidget(role, 0, Qt::AlignTop);
 
   // Only the owner removes people or hands the group on, and never to or from
   // themselves — the backend enforces both rules regardless.
@@ -5154,7 +5222,22 @@ void MainWindow::applyDarkTheme(bool enabled) {
         QLabel#detailHint { color: #8a8d95; }
         QLabel#detailTitle { font-size: 11pt; font-weight: 600; color: #e0e3e8; }
         QLabel#detailMeta { color: #8a8d95; font-size: 8.5pt; }
-        QLabel#groupName { font-weight: 600; }
+        QLabel#groupName { font-weight: 600; color: #e0e3e8; }
+        QFrame#detailRule { background: #2b2e33; border: none; }
+        QToolButton#detailSectionHeader {
+            background: transparent; border: none; text-align: left;
+            padding: 10px 0; color: #c8cbd0; font-weight: 600; font-size: 9pt;
+        }
+        QToolButton#detailSectionHeader:hover { color: #e0e3e8; }
+        QLabel#detailSectionCount { color: #8a8d95; font-size: 8pt; padding-right: 4px; }
+        QPushButton#detailSectionAction {
+            background: transparent; border: none; border-radius: 5px;
+            padding: 3px 8px; color: #8ab4ff; font-size: 8.5pt;
+        }
+        QPushButton#detailSectionAction:hover { background: #27292e; color: #a9c7ff; }
+        QLabel#detailSubhead { color: #8a8d95; font-size: 8pt; font-weight: 600; }
+        QLabel#memberAvatar { color: #1e2024; border-radius: 12px; font-size: 8pt; font-weight: 700; }
+        QLabel#memberName { color: #e0e3e8; }
         QLabel#shareCode {
             font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", monospace;
             font-size: 9pt; color: #c8cbd0;
