@@ -6,8 +6,12 @@
 #include "views/readerstyle.h"
 #include "views/threadpanel.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPdfDocument>
 #include <QPdfSelection>
 #include <QRegularExpression>
@@ -59,6 +63,11 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
         m_pane->showDrawerTab(m_panel);
     });
     connect(view, &PageView::markActivated, this, [this](const QString& id) { activate(id, false); });
+    connect(view, &PageView::markErased, this, [this](const QString& id) {
+        m_touched = true;
+        m_store->remove(id);
+    });
+    connect(view, &PageView::markMenuRequested, this, &AnnotationLayer::showMarkMenu);
     connect(m_panel, &ThreadPanel::threadActivated, this, [view](const QString& id) {
         view->setFocusedMark(id);
         view->revealMark(id);
@@ -95,13 +104,90 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
     bind(QKeySequence(Qt::Key_J), [this] { step(1); });
     bind(QKeySequence(Qt::Key_K), [this] { step(-1); });
     bind(QKeySequence(Qt::Key_C), [this] { commentOnSelection(); });
+    bind(QKeySequence::Undo, [this] { undo(false); });
+    bind(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), [this] { undo(true); });
+    bind(QKeySequence(Qt::CTRL | Qt::Key_Y), [this] { undo(true); });
+    bind(QKeySequence::Delete, [this] { removeMark(m_pane->view()->focusedMark()); });
+    bind(QKeySequence(Qt::Key_Backspace), [this] { removeMark(m_pane->view()->focusedMark()); });
 
     refresh();
     m_store->sync(m_uuid);
 }
 
+void AnnotationLayer::undo(bool redo)
+{
+    const QString done = redo ? m_store->redo(m_uuid) : m_store->undo(m_uuid);
+    if (done.isEmpty()) {
+        m_pane->showToast(redo ? tr("Nothing to redo") : tr("Nothing to undo"));
+        return;
+    }
+    m_touched = true;
+    m_pane->showToast(redo ? tr("Redone: %1").arg(done) : tr("Undone: %1").arg(done));
+}
+
+void AnnotationLayer::removeMark(const QString& id)
+{
+    const Annotation root = m_store->get(id);
+    if (!root.isValid() || !m_store->canEdit(root))
+        return;
+    int othersReplies = 0;
+    for (const Annotation& a : m_store->forFile(m_uuid)) {
+        if (a.parentClientId == id && !m_store->canEdit(a))
+            ++othersReplies;
+    }
+    if (othersReplies > 0
+        && QMessageBox::question(m_pane, tr("Delete Thread"),
+                                 tr("Delete this thread and its replies for everyone in the group?"),
+                                 QMessageBox::Yes | QMessageBox::Cancel)
+            != QMessageBox::Yes)
+        return;
+    m_touched = true;
+    m_store->remove(id);
+    m_pane->view()->setFocusedMark({});
+    m_pane->showToast(tr("Deleted. %1 brings it back.")
+                          .arg(QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText)));
+}
+
+void AnnotationLayer::showMarkMenu(const QString& id, QPoint globalPos)
+{
+    const Annotation mark = m_store->get(id);
+    if (!mark.isValid())
+        return;
+    QMenu menu(m_pane);
+    menu.addAction(mark.body.isEmpty() ? tr("Comment") : tr("Open thread"), this, [this, id] { activate(id, false); });
+    if (!mark.quote.isEmpty())
+        menu.addAction(tr("Copy text"), this, [quote = mark.quote] { QApplication::clipboard()->setText(quote); });
+    if (m_store->canEdit(mark)) {
+        menu.addSeparator();
+        QAction* remove = menu.addAction(tr("Delete"), this, [this, id] { removeMark(id); });
+        remove->setShortcut(QKeySequence::Delete);
+        remove->setShortcutContext(Qt::WidgetShortcut);
+    }
+    menu.exec(globalPos);
+}
+
+void AnnotationLayer::updateStatus()
+{
+    if (!m_touched)
+        return;
+    int pending = 0;
+    for (const Annotation& a : m_store->forFile(m_uuid))
+        pending += a.isPending() ? 1 : 0;
+    const bool shared = m_store->targetFor(m_uuid).isValid();
+    if (pending == 0)
+        m_pane->setStatus(tr("Saved"), shared ? tr("Your marks are saved and shared with the group.")
+                                              : tr("Your marks are saved on this computer."));
+    else if (shared && m_api->isAuthenticated())
+        m_pane->setStatus(tr("Syncing…"), tr("Saved on this computer and being sent to the group."));
+    else
+        m_pane->setStatus(tr("Saved on this computer"),
+                          shared ? tr("Your marks will reach the group when you are back online.")
+                                 : tr("Your marks reach a group once this file is shared with one."));
+}
+
 void AnnotationLayer::add(Annotation annotation)
 {
+    m_touched = true;
     annotation.fileUuid = m_uuid;
     const QString id = m_store->create(annotation);
     if (!id.isEmpty() && !annotation.isReply() && !annotation.body.isEmpty())
@@ -141,6 +227,7 @@ void AnnotationLayer::refresh()
     }
     m_pane->view()->setOwnColor(ReaderStyle::authorColor(m_store->currentUserId()));
     m_pane->view()->setMarks(marks);
+    updateStatus();
 }
 
 void AnnotationLayer::activate(const QString& id, bool reveal)

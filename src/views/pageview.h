@@ -31,7 +31,7 @@ class PageView : public QAbstractScrollArea
     Q_PROPERTY(QColor groundColor READ groundColor WRITE setGroundColor)
 
 public:
-    enum class Tool { Select, Highlight, Underline, Note, Pen };
+    enum class Tool { Select, Highlight, Underline, Note, Pen, Eraser };
 
     explicit PageView(QWidget* parent = nullptr);
     ~PageView() override;
@@ -57,6 +57,7 @@ public:
     void setOwnColor(const QColor& color) { m_ownColor = color; }
     void setMarks(const QList<PageMark>& marks);
     void setFocusedMark(const QString& id);
+    QString focusedMark() const { return m_focusedMark; }
     /// Scroll so the mark is on screen.
     void revealMark(const QString& id);
 
@@ -77,6 +78,8 @@ signals:
     void markActivated(const QString& id);
     void markRequested(PageView::Tool tool, int page, const QList<QPolygonF>& shapes, const QString& quote);
     void notePlaced(int page, QPointF position);
+    void markErased(const QString& id);
+    void markMenuRequested(const QString& id, QPoint globalPos);
     void pointerMoved();
 
 protected:
@@ -102,6 +105,7 @@ private:
     QPointF toFraction(int page, QPoint pos) const;
     QPointF fromFraction(const QRectF& pageRect, QPointF fraction) const;
     QString markAt(QPoint pos) const;
+    void    eraseAt(QPoint pos);
     QPdfLink linkAt(QPoint pos) const;
     struct RenderJob
     {

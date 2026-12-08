@@ -366,18 +366,16 @@ QWidget* ThreadPanel::buildCard(const Annotation& root, const QList<Annotation>&
             actions->addWidget(edit);
         }
         auto* remove = actionButton(tr("Delete"), card);
-        const bool hasReplies = !replies.isEmpty();
-        const bool hasBody = !root.body.isEmpty();
-        connect(remove, &QPushButton::clicked, this, [this, id, hasReplies, hasBody] {
-            if (hasReplies || hasBody) {
-                const auto answer = QMessageBox::question(
-                    this, tr("Delete Thread"),
-                    hasReplies ? tr("Delete this thread and its replies for everyone in the group?")
-                               : tr("Delete this comment for everyone in the group?"),
-                    QMessageBox::Yes | QMessageBox::Cancel);
-                if (answer != QMessageBox::Yes)
-                    return;
-            }
+        // Undo brings back this user's own words, so only other people's replies need asking.
+        const bool othersReplied = std::any_of(replies.cbegin(), replies.cend(),
+                                               [this](const Annotation& r) { return !m_store->canEdit(r); });
+        connect(remove, &QPushButton::clicked, this, [this, id, othersReplied] {
+            if (othersReplied
+                && QMessageBox::question(this, tr("Delete Thread"),
+                                         tr("Delete this thread and its replies for everyone in the group?"),
+                                         QMessageBox::Yes | QMessageBox::Cancel)
+                    != QMessageBox::Yes)
+                return;
             m_store->remove(id);
         });
         actions->addWidget(remove);
