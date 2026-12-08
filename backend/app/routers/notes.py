@@ -61,6 +61,7 @@ def _to_out(
             or current_file_id is None
             or note.anchor_file_id == current_file_id
         ),
+        ai=note.ai,
         rev=note.rev,
         deleted=deleted,
     )
@@ -165,6 +166,7 @@ def create_note(
         else None,
         quote=payload.quote,
         color=payload.color,
+        ai=payload.ai,
         anchor_file_id=link.file_id if anchored else None,
     )
     db.add(note)

@@ -121,6 +121,7 @@ def add_note_annotations() -> None:
         "ALTER TABLE notes ADD COLUMN IF NOT EXISTS anchor_file_id INTEGER "
         "REFERENCES files(id) ON DELETE SET NULL",
         "ALTER TABLE notes ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS ai BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE notes ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL "
         "DEFAULT nextval('notes_rev_seq')",
         "CREATE INDEX IF NOT EXISTS ix_notes_file_rev ON notes (group_file_id, rev)",

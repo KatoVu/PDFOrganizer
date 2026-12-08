@@ -61,6 +61,12 @@ _CHAT_TASK = (
     "say so before offering anything from general knowledge. Be concise."
 )
 
+_PASSAGE_TASK = (
+    "Answer the reader's questions about the passage they selected, using the "
+    "text around it where it helps. Stay with the passage; say so when it does "
+    "not answer a question. Be concise."
+)
+
 _calls: dict[int, deque[float]] = defaultdict(deque)
 
 
@@ -198,17 +204,42 @@ def summarize(
     return AiAnswer(text=row.text, model=row.model, created_at=row.created_at)
 
 
+def _explain(user_id: int, body: AiExplainRequest) -> AiAnswer:
+    settings = _configured()
+    _admit(user_id, settings)
+    prompt = f"Text around the passage:\n\n{body.context}\n\n" if body.context else ""
+    prompt += f"Passage to explain:\n\n{body.selection}"
+    return AiAnswer(text=_generate(settings, _EXPLAIN_TASK, [_user(prompt)]), model=settings.gemini_model)
+
+
+def _chat(user_id: int, body: AiChatRequest) -> AiAnswer:
+    settings = _configured()
+    _admit(user_id, settings)
+    contents = [
+        {"role": message.role, "parts": [{"text": message.text}]} for message in body.messages
+    ]
+    first = contents[0]["parts"][0]["text"]
+    if body.passage:
+        around = f"Text around it:\n\n{body.text}\n\n" if body.text else ""
+        contents[0]["parts"][0]["text"] = (
+            f"The reader selected this passage and is asking about it:\n\n{body.passage}\n\n"
+            f"{around}---\n\n{first}"
+        )
+        task = _PASSAGE_TASK
+    else:
+        if body.text:
+            contents[0]["parts"][0]["text"] = f"The paper's text:\n\n{body.text}\n\n---\n\n{first}"
+        task = _CHAT_TASK
+    return AiAnswer(text=_generate(settings, task, contents), model=settings.gemini_model)
+
+
 @router.post("/groups/{group_id}/files/{file_id}/ai/explain", response_model=AiAnswer)
 def explain(
     group_id: int, file_id: int, body: AiExplainRequest, db: DbSession, user: CurrentUser
 ) -> AiAnswer:
     group_or_404(db, group_id, user)
     group_file_or_404(db, group_id, file_id)
-    settings = _configured()
-    _admit(user.id, settings)
-    prompt = f"Text around the passage:\n\n{body.context}\n\n" if body.context else ""
-    prompt += f"Passage to explain:\n\n{body.selection}"
-    return AiAnswer(text=_generate(settings, _EXPLAIN_TASK, [_user(prompt)]), model=settings.gemini_model)
+    return _explain(user.id, body)
 
 
 @router.post("/groups/{group_id}/files/{file_id}/ai/chat", response_model=AiAnswer)
@@ -217,12 +248,27 @@ def chat(
 ) -> AiAnswer:
     group_or_404(db, group_id, user)
     group_file_or_404(db, group_id, file_id)
+    return _chat(user.id, body)
+
+
+# A paper that is not in any group: the same help, sent by a signed-in reader, with nothing kept here.
+
+
+@router.post("/ai/explain", response_model=AiAnswer)
+def explain_private(body: AiExplainRequest, user: CurrentUser) -> AiAnswer:
+    return _explain(user.id, body)
+
+
+@router.post("/ai/chat", response_model=AiAnswer)
+def chat_private(body: AiChatRequest, user: CurrentUser) -> AiAnswer:
+    return _chat(user.id, body)
+
+
+@router.post("/ai/summary", response_model=AiAnswer)
+def summarize_private(body: AiSummaryRequest, user: CurrentUser) -> AiAnswer:
     settings = _configured()
     _admit(user.id, settings)
-    contents = [
-        {"role": message.role, "parts": [{"text": message.text}]} for message in body.messages
-    ]
-    if body.text:
-        first = contents[0]["parts"][0]["text"]
-        contents[0]["parts"][0]["text"] = f"The paper's text:\n\n{body.text}\n\n---\n\n{first}"
-    return AiAnswer(text=_generate(settings, _CHAT_TASK, contents), model=settings.gemini_model)
+    text = _generate(
+        settings, _SUMMARY_TASK, [_user(f"The paper's text:\n\n{body.text}\n\nSummarize this paper.")]
+    )
+    return AiAnswer(text=text, model=settings.gemini_model)

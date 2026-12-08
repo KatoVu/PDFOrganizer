@@ -206,6 +206,7 @@ class NoteCreate(BaseModel):
     geometry: list[list[Point]] | None = Field(default=None, max_length=2000)
     quote: str | None = Field(default=None, max_length=5000)
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    ai: bool = False
 
     @model_validator(mode="after")
     def check_anchor(self) -> "NoteCreate":
@@ -262,6 +263,7 @@ class NoteOut(BaseModel):
     resolved_at: datetime | None = None
     # False once the PDF was re-registered with new bytes after this was drawn.
     anchor_current: bool = True
+    ai: bool = False
     rev: int = 0
     deleted: bool = False
 
@@ -324,6 +326,8 @@ class AiChatMessage(BaseModel):
 class AiChatRequest(BaseModel):
     messages: list[AiChatMessage] = Field(min_length=1, max_length=40)
     text: str = Field(default="", max_length=MAX_PAPER_CHARS)
+    # When set, the questions are about this passage and ``text`` is only the page around it.
+    passage: str = Field(default="", max_length=5000)
 
     @model_validator(mode="after")
     def _turns_alternate(self) -> AiChatRequest:
