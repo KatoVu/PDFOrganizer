@@ -1,5 +1,6 @@
 #include "pageview.h"
 
+#include <tuple>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -666,16 +667,18 @@ QRectF PageView::markBounds(const PageMark& mark, const QRectF& rect) const
 
 QHash<QString, QRectF> PageView::threadMarkers(int page, const QRectF& rect) const
 {
-    QList<QPair<qreal, QString>> tops;
+    // Whole pixels, then comments before AI threads: marks on one line keep their order when a
+    // saved comment's shape comes back a rounding error away from the AI thread it was left from.
+    QList<std::tuple<int, bool, QString>> tops;
     for (const PageMark& mark : m_marks) {
         if (mark.page == page && mark.hasThread && mark.kind != QLatin1String("note"))
-            tops.append({markBounds(mark, rect).top(), mark.id});
+            tops.append({qRound(markBounds(mark, rect).top()), mark.kind == QLatin1String("ai"), mark.id});
     }
     std::sort(tops.begin(), tops.end());
     QHash<QString, QRectF> markers;
     qreal next = -1e9;
-    for (const auto& [top, id] : std::as_const(tops)) {
-        const qreal y = qMax(top - 2, next);
+    for (const auto& [top, ai, id] : std::as_const(tops)) {
+        const qreal y = qMax(qreal(top - 2), next);
         markers.insert(id, QRectF(rect.right() + 7, y, 24, 22));
         next = y + 26;
     }
