@@ -4,6 +4,7 @@
 #include "controllers/textindexer.h"
 #include "database/databasemanager.h"
 #include "views/readerpane.h"
+#include "views/wraptext.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -385,6 +386,7 @@ void AskPanel::withPaperText(std::function<void(const QString&)> then)
 void AskPanel::addQuestion(const QString& text)
 {
     auto* bubble = label(text, QStringLiteral("askQuestion"), m_scroll->widget());
+    bubble->setMinimumWidth(1);
     bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_conversation->addWidget(bubble);
     scrollToEnd();
@@ -397,11 +399,9 @@ void AskPanel::addAnswer(const QString& text, const Anchor& anchor)
     auto* layout = new QVBoxLayout(bubble);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
-    auto* body = label({}, QStringLiteral("askBody"), bubble);
-    body->setTextFormat(Qt::MarkdownText);
-    body->setText(text);
-    body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
-    body->setOpenExternalLinks(true);
+    auto* body = new WrapText(bubble);
+    body->setObjectName(QStringLiteral("askBody"));
+    body->setMarkdown(text);
     layout->addWidget(body);
 
     auto* actions = new QHBoxLayout;

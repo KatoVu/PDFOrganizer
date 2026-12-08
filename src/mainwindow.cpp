@@ -35,6 +35,7 @@
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
 #include "views/detailsection.h"
+#include "views/wraptext.h"
 #include "views/paperpanel.h"
 #include "views/graphpanel.h"
 #include "views/readerpane.h"
@@ -3103,14 +3104,18 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
       quote = quote.left(160).trimmed() + QStringLiteral("…");
     auto *quoteLabel = new QLabel(QStringLiteral("“%1”").arg(quote), bubble);
     quoteLabel->setWordWrap(true);
+    quoteLabel->setMinimumWidth(1);
     quoteLabel->setStyleSheet(QStringLiteral(
         "color: #c9ccd2; background: #2a2d33; border-radius: 5px; padding: 5px 8px;"));
     bl->addWidget(quoteLabel);
   }
 
-  auto *body = new QLabel(note.body, bubble);
-  body->setWordWrap(true);
-  body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  auto *body = new WrapText(bubble);
+  body->setObjectName(QStringLiteral("noteBody"));
+  if (note.ai)
+    body->setMarkdown(note.body);
+  else
+    body->setPlainText(note.body);
   bl->addWidget(body);
 
   QStringList footer;
@@ -3141,7 +3146,8 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
 
   bubble->setStyleSheet(QStringLiteral(
       "QWidget#noteBubble { background: #24262b; border: 1px solid #2b2e33; "
-      "border-radius: 8px; } QWidget#noteBubble QLabel { background: transparent; }"));
+      "border-radius: 8px; } QWidget#noteBubble QLabel { background: transparent; } "
+      "#noteBody { background: transparent; border: none; color: #e0e3e8; }"));
   return bubble;
 }
 
