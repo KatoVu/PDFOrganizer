@@ -3,6 +3,7 @@
 #include <functional>
 
 #include "views/pageview.h"
+#include "views/readerstyle.h"
 
 class DatabaseManager;
 class QFrame;
@@ -30,7 +31,10 @@ class ReaderPane : public QWidget
 
 public:
     /// Fixed slots in the selection popover, left to right.
-    enum PopoverSlot { HighlightSlot = 10, CommentSlot = 20, ExplainSlot = 30, CopySlot = 40, CiteSlot = 50 };
+    enum PopoverSlot { HighlightSlot = 10, CommentSlot = 20, ExplainSlot = 30, AskSlot = 35, CopySlot = 40, CiteSlot = 50 };
+
+    /// Where a tool lives: a panel beside the page, a card under its button, or a tab of its own.
+    enum class SurfaceKind { Side, Popover, Tab };
 
     ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* parent = nullptr);
     ~ReaderPane() override;
@@ -41,8 +45,11 @@ public:
     PageView*     view() const { return m_view; }
     QPdfDocument* document() const { return m_doc; }
 
-    void addDrawerTab(QWidget* page, const QString& label);
-    void showDrawerTab(QWidget* page);
+    /// Give a tool its button in the title strip, and @p key to open and close it.
+    void addSurface(QWidget* widget, SurfaceKind kind, ReaderStyle::Icon icon, const QString& name,
+                    const QKeySequence& key = {});
+    void showSurface(QWidget* widget);
+    void toggleSurface(QWidget* widget);
     void addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler);
     /// Space in the title strip for presence avatars and similar.
     QHBoxLayout* stripExtras() const { return m_stripExtras; }
@@ -60,12 +67,26 @@ public:
 signals:
     void toolChanged(PageView::Tool tool);
     void focusModeChanged(bool on);
+    /// A Tab surface wants showing; the window gives it a tab titled @p name.
+    void tabRequested(QWidget* page, const QString& name);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    struct Surface
+    {
+        QWidget*     widget;
+        SurfaceKind  kind;
+        QToolButton* button;
+        QFrame*      host;
+        QString      name;
+    };
+
+    Surface* surfaceFor(QWidget* widget);
+    void setSideVisible(const Surface& surface, bool visible);
+    void fitPopover(const Surface& surface);
     void load();
     QWidget* buildStrip();
     QWidget* buildLeftDrawer();
@@ -79,7 +100,6 @@ private:
     void bumpPill();
     void fadePill();
     void toggleLeftDrawer();
-    void toggleRightDrawer();
     void openSearch();
     void closeSearch();
     void stepSearch(int delta);
@@ -108,10 +128,10 @@ private:
     QFrame*       m_shortcuts = nullptr;
     QHBoxLayout*  m_stripExtras = nullptr;
     QToolButton*  m_leftToggle = nullptr;
-    QToolButton*  m_rightToggle = nullptr;
+    QHBoxLayout*  m_surfaceButtons = nullptr;
+    QList<Surface> m_surfaces;
     QSplitter*    m_splitter = nullptr;
     QTabWidget*   m_leftDrawer = nullptr;
-    QTabWidget*   m_rightDrawer = nullptr;
     QWidget*      m_center = nullptr;
     QStackedWidget* m_centerStack = nullptr;
     QLabel*       m_errorLabel = nullptr;

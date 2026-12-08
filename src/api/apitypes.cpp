@@ -174,6 +174,7 @@ ApiNote ApiNote::fromJson(const QJsonObject& obj)
     note.color      = obj.value(QStringLiteral("color")).toString();
     note.resolved   = obj.value(QStringLiteral("resolved_at")).isString();
     note.anchorCurrent = obj.value(QStringLiteral("anchor_current")).toBool(true);
+    note.ai = obj.value(QStringLiteral("ai")).toBool();
     note.rev        = obj.value(QStringLiteral("rev")).toInteger();
     note.deleted    = obj.value(QStringLiteral("deleted")).toBool();
     return note;

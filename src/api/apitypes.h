@@ -163,6 +163,7 @@ struct ApiNote
     QString   color;
     bool      resolved = false;
     bool      anchorCurrent = true;
+    bool      ai = false;
     qint64    rev = 0;
     bool      deleted = false;
 

@@ -93,6 +93,40 @@ QPainterPath pathFor(Icon which)
         p.addEllipse(QPointF(12, 12), 0.9, 0.9);
         p.addEllipse(QPointF(18.5, 12), 0.9, 0.9);
         return p;
+    case Icon::Comments:
+        p.moveTo(7, 18.5);
+        p.lineTo(4, 21);
+        p.lineTo(4, 7);
+        p.quadTo(4, 4, 7, 4);
+        p.lineTo(17, 4);
+        p.quadTo(20, 4, 20, 7);
+        p.lineTo(20, 15.5);
+        p.quadTo(20, 18.5, 17, 18.5);
+        p.closeSubpath();
+        return p;
+    case Icon::Sparkle:
+        p.addPath(polyline({{10, 3.5}, {11.6, 8.4}, {16.5, 10}, {11.6, 11.6}, {10, 16.5}, {8.4, 11.6}, {3.5, 10},
+                            {8.4, 8.4}}, true));
+        p.addPath(polyline({{17.5, 14.5}, {18.3, 16.7}, {20.5, 17.5}, {18.3, 18.3}, {17.5, 20.5}, {16.7, 18.3},
+                            {14.5, 17.5}, {16.7, 16.7}}, true));
+        return p;
+    case Icon::Info:
+        p.addEllipse(QPointF(12, 12), 8.5, 8.5);
+        p.addPath(polyline({{12, 11}, {12, 16.5}}));
+        p.addEllipse(QPointF(12, 7.8), 0.6, 0.6);
+        return p;
+    case Icon::Graph:
+        p.addEllipse(QPointF(6, 7), 2.2, 2.2);
+        p.addEllipse(QPointF(18, 6), 2.2, 2.2);
+        p.addEllipse(QPointF(12, 17.5), 2.6, 2.6);
+        p.addPath(polyline({{7.6, 8.6}, {10.5, 15.4}}));
+        p.addPath(polyline({{16.6, 7.8}, {13.5, 15.3}}));
+        p.addPath(polyline({{8.2, 6.8}, {15.8, 6.2}}));
+        return p;
+    case Icon::Open:
+        p.addPath(polyline({{3.5, 18.5}, {3.5, 5.5}, {9, 5.5}, {11, 7.5}, {18.5, 7.5}, {18.5, 10}}));
+        p.addPath(polyline({{3.5, 18.5}, {6.5, 10.5}, {21, 10.5}, {18, 18.5}}, true));
+        return p;
     }
     return p;
 }
@@ -380,6 +414,30 @@ QString styleSheet()
         QLabel#paperTitle { color: #e0e3e8; font-size: 12pt; font-weight: 600; background: transparent; }
         QLabel#paperLinks { color: #8a8d95; background: transparent; }
         QGraphicsView#graphView { background: #1b1d21; border-radius: 6px; }
+        QFrame#readerSide { background: #1e2024; border-left: 1px solid #2d3035; }
+        QWidget#readerSideHeader { background: #1e2024; border-bottom: 1px solid #2d3035; }
+        QLabel#readerSideTitle { color: #e0e3e8; font-weight: 600; background: transparent; }
+        QFrame#readerSurfacePopover {
+            background: #1e2024;
+            border: 1px solid #3a3d42;
+            border-radius: 10px;
+        }
+        QFrame#askFocus {
+            background: #24262b;
+            border-left: 3px solid #4d8eff;
+            border-radius: 4px;
+        }
+        QLabel#askFocusQuote { color: #b0b3b8; font-size: 8pt; background: transparent; }
+        QFrame#askOffer { background: #1f2a3a; border-radius: 6px; }
+        QLabel#askOfferText { color: #c4c7cc; font-size: 8pt; background: transparent; }
+        QLabel#threadAiBadge {
+            color: #b9a4ff;
+            border: 1px solid #4a3f73;
+            border-radius: 3px;
+            padding: 0 4px;
+            font-size: 7pt;
+            font-weight: 600;
+        }
     )");
 }
 

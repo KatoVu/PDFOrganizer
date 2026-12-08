@@ -46,6 +46,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -350,6 +351,10 @@ class Note(Base):
         ForeignKey("files.id", ondelete="SET NULL"), nullable=True
     )
     client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Written by the AI and left by the author for the group to read.
+    ai: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     rev: Mapped[int] = mapped_column(
         BigInteger,
         notes_rev_seq,

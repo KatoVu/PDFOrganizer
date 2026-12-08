@@ -21,6 +21,11 @@ enum class Icon {
     Down,
     Focus,
     More,
+    Comments,
+    Sparkle,
+    Info,
+    Graph,
+    Open,
 };
 
 QIcon icon(Icon which);

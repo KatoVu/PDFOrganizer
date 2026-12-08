@@ -192,7 +192,8 @@ GraphPanel::GraphPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
             load();
     });
 
-    pane->addDrawerTab(this, tr("Graph"));
+    pane->addSurface(this, ReaderPane::SurfaceKind::Tab, ReaderStyle::Icon::Graph, tr("Citations"),
+                     QKeySequence(Qt::Key_G));
 }
 
 void GraphPanel::showEvent(QShowEvent* event)

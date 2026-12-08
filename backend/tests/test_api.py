@@ -1328,6 +1328,48 @@ def test_explain_and_chat_send_what_the_reader_gave(alice, gemini):
     assert out_of_turn.status_code == 422
 
 
+def test_a_question_about_a_passage_sends_the_passage_not_the_paper(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    answered = alice.post(
+        f"/groups/{group_id}/files/{file['id']}/ai/chat",
+        json={
+            "passage": "block-sparse attention",
+            "text": "Page 3 text.",
+            "messages": [{"role": "user", "text": "Why blocks?"}],
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    first = gemini.payload()["contents"][0]["parts"][0]["text"]
+    assert first.startswith("The reader selected this passage")
+    assert "block-sparse attention" in first and "Page 3 text." in first
+    assert first.endswith("Why blocks?")
+    assert "passage they selected" in json.dumps(gemini.payload()["systemInstruction"])
+
+
+def test_ai_helps_with_a_paper_outside_any_group(client, alice, gemini):
+    explained = alice.post("/ai/explain", json={"selection": "a passage"})
+    asked = alice.post(
+        "/ai/chat", json={"text": "Paper.", "messages": [{"role": "user", "text": "What?"}]}
+    )
+    summary = alice.post("/ai/summary", json={"text": "Paper."})
+    assert [r.status_code for r in (explained, asked, summary)] == [200, 200, 200]
+    assert summary.json()["cached"] is False
+    assert client.post("/ai/explain", json={"selection": "a passage"}).status_code == 401
+
+
+def test_a_comment_can_say_it_was_written_by_ai(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    path = f"/groups/{group_id}/files/{file['id']}/notes"
+    made = alice.post(path, json={"body": "**Summary.** It is about attention.", "ai": True})
+    assert made.status_code == 201, made.text
+    assert made.json()["ai"] is True
+    plain = alice.post(path, json={"body": "My own words."}).json()
+    seen = {n["body"]: n["ai"] for n in bob.get(path).json()}
+    assert seen == {"**Summary.** It is about attention.": True, plain["body"]: False}
+
+
 def test_gemini_failures_come_back_as_a_clear_error(alice, gemini):
     group_id = shared_group(alice)
     file = register_file(alice, group_id)

@@ -28,6 +28,7 @@ struct Annotation
     qint64           rev = 0;
     bool             resolved = false;
     bool             anchorCurrent = true;
+    bool             ai = false;      ///< written by the AI, left by its author for the group
     QDateTime        createdAt;
     QDateTime        updatedAt;
     Sync             sync = Sync::Create;

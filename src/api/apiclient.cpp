@@ -830,12 +830,23 @@ void ApiClient::aiSummary(int groupId, int fileId, Handler<ApiAiAnswer> onOk,
       std::move(onError));
 }
 
+namespace {
+// A paper outside every group is helped through the signed-in reader's own endpoints.
+QString aiPath(int groupId, int fileId, const char *what) {
+  if (groupId < 0)
+    return QStringLiteral("/ai/%1").arg(QLatin1String(what));
+  return QStringLiteral("/groups/%1/files/%2/ai/%3")
+      .arg(groupId)
+      .arg(fileId)
+      .arg(QLatin1String(what));
+}
+} // namespace
+
 void ApiClient::summarize(int groupId, int fileId, const QString &paperText,
                           bool refresh, Handler<ApiAiAnswer> onOk,
                           ErrorHandler onError) {
   send(
-      "POST",
-      QStringLiteral("/groups/%1/files/%2/ai/summary").arg(groupId).arg(fileId),
+      "POST", aiPath(groupId, fileId, "summary"),
       QJsonObject{{QStringLiteral("text"), paperText},
                   {QStringLiteral("refresh"), refresh}},
       true,
@@ -850,8 +861,7 @@ void ApiClient::explain(int groupId, int fileId, const QString &selection,
                         const QString &context, Handler<ApiAiAnswer> onOk,
                         ErrorHandler onError) {
   send(
-      "POST",
-      QStringLiteral("/groups/%1/files/%2/ai/explain").arg(groupId).arg(fileId),
+      "POST", aiPath(groupId, fileId, "explain"),
       QJsonObject{{QStringLiteral("selection"), selection},
                   {QStringLiteral("context"), context}},
       true,
@@ -863,13 +873,14 @@ void ApiClient::explain(int groupId, int fileId, const QString &selection,
 }
 
 void ApiClient::askPaper(int groupId, int fileId, const QJsonArray &messages,
-                         const QString &paperText, Handler<ApiAiAnswer> onOk,
-                         ErrorHandler onError) {
+                         const QString &paperText, const QString &passage,
+                         Handler<ApiAiAnswer> onOk, ErrorHandler onError) {
+  QJsonObject body{{QStringLiteral("messages"), messages},
+                   {QStringLiteral("text"), paperText}};
+  if (!passage.isEmpty())
+    body.insert(QStringLiteral("passage"), passage.left(5000));
   send(
-      "POST",
-      QStringLiteral("/groups/%1/files/%2/ai/chat").arg(groupId).arg(fileId),
-      QJsonObject{{QStringLiteral("messages"), messages},
-                  {QStringLiteral("text"), paperText}},
+      "POST", aiPath(groupId, fileId, "chat"), body,
       true,
       [onOk](const QJsonDocument &doc) {
         if (onOk)
