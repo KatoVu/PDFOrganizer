@@ -29,6 +29,7 @@
 #include "views/joingroupdialog.h"
 #include "views/listview.h"
 #include "views/readerstyle.h"
+#include "utils/mentions.h"
 #include "utils/pdfopener.h"
 #include "utils/shortcuts.h"
 #include "views/annotationlayer.h"
@@ -1160,7 +1161,23 @@ void MainWindow::ensureReader() {
     const QString uuid = m_db->ensureFileUuid(pane->filePath());
     if (uuid.isEmpty())
       return;
-    new AnnotationLayer(pane, m_store, m_api, uuid);
+    auto *layer = new AnnotationLayer(pane, m_store, m_api, uuid);
+    // A group is a folder, so the papers an @mention offers are this file's
+    // neighbours, or the whole library when it has none.
+    layer->setPapers([this, path = pane->filePath()] {
+      const QString folder = QFileInfo(path).absolutePath();
+      QList<PaperRef> group;
+      QList<PaperRef> library;
+      for (const PdfFile &file : m_db->loadAllFiles()) {
+        if (file.filePath == path)
+          continue;
+        const PaperRef ref{file.fileName, Mentions::slugFor(file.fileName),
+                           file.filePath};
+        (QFileInfo(file.filePath).absolutePath() == folder ? group : library)
+            << ref;
+      }
+      return group.isEmpty() ? library : group;
+    });
     new AskPanel(pane, m_store, m_api, m_db, uuid);
     new PaperPanel(pane, m_store, m_api, m_db, uuid);
     new GraphPanel(pane, m_store, m_api, m_db, uuid);

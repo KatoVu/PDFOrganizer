@@ -343,6 +343,32 @@ void PageView::setFocusedMark(const QString& id)
     viewport()->update();
 }
 
+QRect PageView::shapesRect(int page, const QList<QPolygonF>& shapes) const
+{
+    const QRectF rect = pageRect(page);
+    if (rect.isEmpty())
+        return {};
+    QRectF bounds;
+    for (const QPolygonF& shape : shapes) {
+        for (const QPointF& f : shape)
+            bounds |= QRectF(fromFraction(rect, f), QSizeF(1, 1));
+    }
+    return bounds.toAlignedRect();
+}
+
+QRect PageView::markRect(const QString& id) const
+{
+    for (const PageMark& mark : std::as_const(m_marks)) {
+        if (mark.id != id)
+            continue;
+        const QRectF rect = pageRect(mark.page);
+        if (rect.isEmpty())
+            return {};
+        return (markBounds(mark, rect) | threadMarkers(mark.page, rect).value(mark.id)).toAlignedRect();
+    }
+    return {};
+}
+
 void PageView::revealMark(const QString& id)
 {
     for (const PageMark& mark : std::as_const(m_marks)) {

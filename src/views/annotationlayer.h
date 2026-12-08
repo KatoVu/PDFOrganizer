@@ -1,19 +1,22 @@
 #pragma once
 #include <QHash>
 #include <QObject>
+#include <functional>
 #include <optional>
 
 #include "models/annotation.h"
+#include "views/threadpanel.h"
 
 class AnnotationStore;
 class ApiClient;
 class QWidget;
 class ReaderPane;
-class ThreadPanel;
+class QFrame;
+class QLabel;
 struct ApiViewer;
 
-/// Puts one open paper's notes on it: marks on the pages, the Threads
-/// drawer, and who else in the group is reading it.
+/// Puts one open paper's notes on it: marks on the pages, a card beside a
+/// mark for its thread, the Comments sidebar, and who else is reading it.
 class AnnotationLayer : public QObject
 {
     Q_OBJECT
@@ -23,13 +26,24 @@ public:
 
     QString      fileUuid() const { return m_uuid; }
     ThreadPanel* panel() const { return m_panel; }
+    /// The papers an @mention in a comment can name.
+    void setPapers(std::function<QList<PaperRef>()> papers);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     using Placement = std::optional<QPair<int, QList<QPolygonF>>>;
 
     void refresh();
     void add(Annotation annotation);
-    void activate(const QString& id, bool reveal);
+    /// Focus a mark; its thread opens beside it unless the sidebar is showing it.
+    void activate(const QString& id, bool reveal, bool open);
+    void openCard(const QString& id, const ThreadPanel::Anchor& anchor = {});
+    void closeCard();
+    void placeCard();
+    void buildCard();
+    bool hasThread(const QString& id) const;
     void step(int delta);
     void commentOnSelection();
     void removeMark(const QString& id);
@@ -45,6 +59,13 @@ private:
     QString          m_uuid;
     ThreadPanel*     m_panel;
     QWidget*         m_avatars;
+    QFrame*          m_card = nullptr;
+    QLabel*          m_cardTitle = nullptr;
+    QWidget*         m_cardHeader = nullptr;
+    ThreadPanel*     m_cardPanel = nullptr;
+    bool             m_cardOpen = false;
+    QString          m_cardMark;
+    ThreadPanel::Anchor m_cardAnchor;
     QHash<QString, Placement> m_relocated;
     bool m_touched = false;
 };

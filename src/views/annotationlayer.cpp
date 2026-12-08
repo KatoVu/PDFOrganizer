@@ -16,10 +16,15 @@
 #include <QMessageBox>
 #include <QPdfDocument>
 #include <QPdfSelection>
+#include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
+#include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
 
 AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiClient* api, const QString& fileUuid)
     : QObject(pane)
@@ -72,6 +77,7 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
     swatchLayout->addWidget(divider);
     pane->addPopoverWidget(ReaderPane::HighlightSlot, swatches);
     pane->addPopoverAction(ReaderPane::CommentSlot, tr("Comment"), [this] { commentOnSelection(); });
+    buildCard();
 
     connect(view, &PageView::markRequested, this,
             [this](PageView::Tool tool, int page, const QList<QPolygonF>& shapes, const QString& quote) {
@@ -85,10 +91,13 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
                 add(mark);
             });
     connect(view, &PageView::notePlaced, this, [this](int page, QPointF position) {
-        m_panel->openComposer({page, QStringLiteral("note"), {QPolygonF{position}}, {}});
-        m_pane->showSurface(m_panel);
+        const ThreadPanel::Anchor anchor{page, QStringLiteral("note"), {QPolygonF{position}}, {}};
+        if (m_pane->surfaceVisible(m_panel))
+            m_panel->openComposer(anchor);
+        else
+            openCard({}, anchor);
     });
-    connect(view, &PageView::markActivated, this, [this](const QString& id) { activate(id, false); });
+    connect(view, &PageView::markActivated, this, [this](const QString& id) { activate(id, false, false); });
     connect(view, &PageView::markErased, this, [this](const QString& id) {
         m_touched = true;
         m_store->remove(id);
@@ -98,22 +107,26 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
         view->setFocusedMark(id);
         view->revealMark(id);
     });
-    connect(m_panel, &ThreadPanel::composed, this, [this](const ThreadPanel::Anchor& anchor, const QString& body) {
-        Annotation note;
-        note.kind = anchor.kind;
-        note.page = anchor.page;
-        note.geometry = anchor.shapes;
-        note.quote = anchor.quote;
-        note.body = body;
-        add(note);
-    });
-    connect(m_panel, &ThreadPanel::replied, this, [this](const QString& rootId, const QString& body) {
-        Annotation reply;
-        reply.parentClientId = rootId;
-        reply.parentServerId = m_store->get(rootId).serverId;
-        reply.body = body;
-        add(reply);
-    });
+    for (ThreadPanel* panel : {m_panel, m_cardPanel}) {
+        connect(panel, &ThreadPanel::composed, this, [this](const ThreadPanel::Anchor& anchor, const QString& body) {
+            Annotation note;
+            note.kind = anchor.kind;
+            note.page = anchor.page;
+            note.geometry = anchor.shapes;
+            note.quote = anchor.quote;
+            note.body = body;
+            m_pane->view()->clearSelection();
+            add(note);
+        });
+        connect(panel, &ThreadPanel::replied, this, [this](const QString& rootId, const QString& body) {
+            Annotation reply;
+            reply.parentClientId = rootId;
+            reply.parentServerId = m_store->get(rootId).serverId;
+            reply.body = body;
+            add(reply);
+        });
+        connect(panel, &ThreadPanel::paperRequested, m_pane, &ReaderPane::paperRequested);
+    }
     connect(m_panel, &ThreadPanel::filtersChanged, this, &AnnotationLayer::refresh);
     connect(store, &AnnotationStore::changed, this, [this](const QString& uuid) {
         if (uuid == m_uuid)
@@ -181,7 +194,7 @@ void AnnotationLayer::showMarkMenu(const QString& id, QPoint globalPos)
     if (!mark.isValid())
         return;
     QMenu menu(m_pane);
-    menu.addAction(mark.body.isEmpty() ? tr("Comment") : tr("Open thread"), this, [this, id] { activate(id, false); });
+    menu.addAction(hasThread(id) ? tr("Open thread") : tr("Comment"), this, [this, id] { activate(id, false, true); });
     if (!mark.quote.isEmpty())
         menu.addAction(tr("Copy text"), this, [quote = mark.quote] { QApplication::clipboard()->setText(quote); });
     if (m_store->canEdit(mark) && mark.isAnchored()) {
@@ -228,13 +241,28 @@ void AnnotationLayer::add(Annotation annotation)
         annotation.color = m_pane->markColor().name();
     const QString id = m_store->create(annotation);
     if (!id.isEmpty() && !annotation.isReply() && !annotation.body.isEmpty())
-        activate(id, false);
+        activate(id, false, true);
+}
+
+void AnnotationLayer::setPapers(std::function<QList<PaperRef>()> papers)
+{
+    m_panel->setPapers(papers);
+    m_cardPanel->setPapers(std::move(papers));
+}
+
+bool AnnotationLayer::hasThread(const QString& id) const
+{
+    const QList<Annotation> rows = m_store->forFile(m_uuid);
+    return std::any_of(rows.cbegin(), rows.cend(), [&id](const Annotation& a) {
+        return (a.clientId == id && !a.body.isEmpty()) || a.parentClientId == id;
+    });
 }
 
 void AnnotationLayer::refresh()
 {
     const QList<Annotation> rows = m_store->forFile(m_uuid);
     m_panel->setRows(rows);
+    m_cardPanel->setRows(rows);
 
     QHash<QString, int> replies;
     for (const Annotation& a : rows) {
@@ -267,13 +295,171 @@ void AnnotationLayer::refresh()
     updateStatus();
 }
 
-void AnnotationLayer::activate(const QString& id, bool reveal)
+void AnnotationLayer::activate(const QString& id, bool reveal, bool open)
 {
-    m_panel->focusThread(id);
-    m_pane->showSurface(m_panel);
     m_pane->view()->setFocusedMark(id);
     if (reveal)
         m_pane->view()->revealMark(id);
+    m_panel->focusThread(id);
+    const Annotation mark = m_store->get(id);
+    if (m_pane->surfaceVisible(m_panel) || !mark.isValid()) {
+        closeCard();
+        return;
+    }
+    // A bare highlight only gets selected; its thread opens on asking, or once it has one.
+    if (open || mark.kind == QLatin1String("note") || hasThread(id))
+        openCard(id);
+    else
+        closeCard();
+}
+
+void AnnotationLayer::buildCard()
+{
+    m_card = new QFrame(m_pane->overlayHost());
+    m_card->setObjectName(QStringLiteral("threadPopup"));
+    m_card->hide();
+    auto* layout = new QVBoxLayout(m_card);
+    layout->setContentsMargins(1, 1, 1, 1);
+    layout->setSpacing(0);
+
+    m_cardHeader = new QWidget(m_card);
+    m_cardHeader->setObjectName(QStringLiteral("threadPopupHeader"));
+    auto* head = new QHBoxLayout(m_cardHeader);
+    head->setContentsMargins(14, 8, 6, 6);
+    head->setSpacing(2);
+    m_cardTitle = new QLabel(m_cardHeader);
+    m_cardTitle->setObjectName(QStringLiteral("threadPopupTitle"));
+    head->addWidget(m_cardTitle, 1);
+    const auto headButton = [this](ReaderStyle::Icon icon) {
+        auto* button = new QToolButton(m_cardHeader);
+        button->setObjectName(QStringLiteral("readerStripButton"));
+        button->setIcon(ReaderStyle::icon(icon));
+        button->setIconSize(QSize(15, 15));
+        button->setAutoRaise(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFocusPolicy(Qt::NoFocus);
+        return button;
+    };
+    auto* sidebar = headButton(ReaderStyle::Icon::PanelRight);
+    Shortcuts::tip(sidebar, tr("Show in the Comments sidebar"), QStringLiteral("reader.comments"));
+    auto* close = headButton(ReaderStyle::Icon::Close);
+    close->setToolTip(Shortcuts::tipText(tr("Close"), QKeySequence(Qt::Key_Escape)));
+    head->addWidget(sidebar);
+    head->addWidget(close);
+    layout->addWidget(m_cardHeader);
+
+    m_cardPanel = new ThreadPanel(m_store, ThreadPanel::Mode::Single, m_card);
+    layout->addWidget(m_cardPanel, 1);
+
+    connect(close, &QToolButton::clicked, this, &AnnotationLayer::closeCard);
+    connect(sidebar, &QToolButton::clicked, this, [this] {
+        const QString id = m_cardMark;
+        const ThreadPanel::Anchor anchor = m_cardAnchor;
+        const bool composing = id.isEmpty();
+        closeCard();
+        m_pane->showSurface(m_panel);
+        if (composing)
+            m_panel->openComposer(anchor);
+        else
+            m_panel->focusThread(id);
+    });
+    connect(m_cardPanel, &ThreadPanel::closeRequested, this, &AnnotationLayer::closeCard);
+    m_pane->addEscapeHandler([this] {
+        if (!m_cardOpen)
+            return false;
+        closeCard();
+        return true;
+    });
+    connect(m_cardPanel, &ThreadPanel::contentChanged, this, &AnnotationLayer::placeCard);
+
+    PageView* view = m_pane->view();
+    view->viewport()->installEventFilter(this);
+    m_pane->overlayHost()->installEventFilter(this);
+    for (QScrollBar* bar : {view->verticalScrollBar(), view->horizontalScrollBar()}) {
+        connect(bar, &QScrollBar::valueChanged, this, &AnnotationLayer::placeCard);
+        connect(bar, &QScrollBar::rangeChanged, this, &AnnotationLayer::placeCard);
+    }
+}
+
+void AnnotationLayer::openCard(const QString& id, const ThreadPanel::Anchor& anchor)
+{
+    m_cardMark = id;
+    m_cardAnchor = anchor;
+    m_card->show();
+    m_card->raise();
+    if (id.isEmpty()) {
+        m_cardPanel->openComposer(anchor);
+        m_cardTitle->setText(anchor.kind == QLatin1String("note") ? tr("New note") : tr("New comment"));
+    } else {
+        const Annotation mark = m_store->get(id);
+        m_cardPanel->focusThread(id, !hasThread(id));
+        m_cardTitle->setText(mark.page >= 0 ? tr("Page %1").arg(mark.page + 1) : tr("Whole paper"));
+    }
+    m_cardOpen = true;
+    placeCard();
+}
+
+void AnnotationLayer::closeCard()
+{
+    if (!m_cardOpen)
+        return;
+    m_cardOpen = false;
+    const bool composing = m_cardMark.isEmpty();
+    m_cardMark.clear();
+    m_cardAnchor = {};
+    m_card->hide();
+    m_cardPanel->focusThread({});
+    if (composing)
+        m_pane->view()->clearSelection();
+    m_pane->view()->setFocus();
+}
+
+void AnnotationLayer::placeCard()
+{
+    if (!m_cardOpen)
+        return;
+    PageView* view = m_pane->view();
+    const QRect anchor = m_cardMark.isEmpty() ? view->shapesRect(m_cardAnchor.page, m_cardAnchor.shapes)
+                                              : view->markRect(m_cardMark);
+    if (anchor.isEmpty() || !anchor.intersects(view->viewport()->rect())) {
+        m_card->hide();
+        return;
+    }
+    QWidget* host = m_pane->overlayHost();
+    const QRect at(view->viewport()->mapTo(host, anchor.topLeft()), anchor.size());
+    constexpr int gap = 10;
+    constexpr int edge = 12;
+    const int width = qMin(380, host->width() - 2 * edge);
+    // A few spare pixels so a scroll bar never narrows the text and makes itself needed.
+    const int content = m_cardPanel->contentHeight(width - 2) + m_cardHeader->sizeHint().height() + 10;
+    const int height = qMin(content, int(host->height() * 0.7));
+
+    QPoint pos;
+    if (host->width() - at.right() - gap - edge >= width) {
+        pos = {at.right() + gap, at.top() - 6};
+    } else if (at.left() - gap - edge >= width) {
+        pos = {at.left() - gap - width, at.top() - 6};
+    } else {
+        // No room beside it: under the passage, or above when it is low on the screen.
+        pos.setX(at.right() - width);
+        pos.setY(at.bottom() + gap + height <= host->height() - edge ? at.bottom() + gap : at.top() - gap - height);
+    }
+    pos.setX(qBound(edge, pos.x(), host->width() - width - edge));
+    pos.setY(qBound(edge, pos.y(), qMax(edge, host->height() - height - edge)));
+    m_card->setGeometry(QRect(pos, QSize(width, height)));
+    m_card->show();
+    m_card->raise();
+}
+
+bool AnnotationLayer::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_pane->overlayHost() && event->type() == QEvent::Resize)
+        QTimer::singleShot(0, this, &AnnotationLayer::placeCard);
+    // A click elsewhere on the page puts the card away, unless a new comment is being written in it.
+    if (watched == m_pane->view()->viewport() && event->type() == QEvent::MouseButtonPress && m_cardOpen
+        && !m_cardPanel->composing())
+        closeCard();
+    return QObject::eventFilter(watched, event);
 }
 
 void AnnotationLayer::step(int delta)
@@ -286,18 +472,27 @@ void AnnotationLayer::step(int delta)
         index = delta > 0 ? 0 : int(order.size()) - 1;
     else
         index = (index + delta + int(order.size())) % int(order.size());
-    activate(order[index], true);
+    activate(order[index], true, true);
 }
 
 void AnnotationLayer::commentOnSelection()
 {
     PageView* view = m_pane->view();
-    if (view->selectedText().trimmed().isEmpty())
+    if (view->selectedText().trimmed().isEmpty()) {
+        if (!view->focusedMark().isEmpty())
+            activate(view->focusedMark(), false, true);
         return;
-    m_panel->openComposer({view->selectionPage(), QStringLiteral("highlight"), view->selectionShapes(),
-                           view->selectedText()});
-    view->clearSelection();
-    m_pane->showSurface(m_panel);
+    }
+    const ThreadPanel::Anchor anchor{view->selectionPage(), QStringLiteral("highlight"), view->selectionShapes(),
+                                     view->selectedText()};
+    if (m_pane->surfaceVisible(m_panel)) {
+        m_panel->openComposer(anchor);
+        view->clearSelection();
+        return;
+    }
+    // The selection stays lit while the comment is written beside it.
+    m_pane->hidePopover();
+    openCard({}, anchor);
 }
 
 void AnnotationLayer::showViewers(int groupId, int fileId, const QList<ApiViewer>& viewers)

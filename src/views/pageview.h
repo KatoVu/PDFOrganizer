@@ -61,6 +61,10 @@ public:
     QString focusedMark() const { return m_focusedMark; }
     /// Scroll so the mark is on screen.
     void revealMark(const QString& id);
+    /// Where a mark and its margin marker are, in viewport pixels; empty when it is not drawn.
+    QRect markRect(const QString& id) const;
+    /// Where page fractions on @p page are, in viewport pixels.
+    QRect shapesRect(int page, const QList<QPolygonF>& shapes) const;
 
     QString          selectedText() const { return m_selectionText; }
     int              selectionPage() const { return m_selectionPage; }

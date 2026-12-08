@@ -64,6 +64,7 @@ set(SOURCES
     src/utils/searchfilterproxy.cpp
     src/utils/updater.cpp
     src/utils/shortcuts.cpp
+    src/utils/mentions.cpp
 
     resources/resources.qrc
 )
@@ -108,6 +109,7 @@ set(HEADERS
     src/utils/searchfilterproxy.h
     src/utils/updater.h
     src/utils/shortcuts.h
+    src/utils/mentions.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────
@@ -241,6 +243,8 @@ if(BUILD_DB_TEST)
         src/utils/paperids.cpp
         src/utils/searchfilterproxy.cpp
         src/utils/searchfilterproxy.h
+        src/utils/mentions.cpp
+        src/utils/mentions.h
         src/utils/shortcuts.cpp
         src/utils/shortcuts.h
     )
