@@ -48,6 +48,8 @@ set(SOURCES
     src/views/joingroupdialog.cpp
     src/views/annotationlayer.cpp
     src/views/askpanel.cpp
+    src/views/paperpanel.cpp
+    src/utils/paperids.cpp
     src/views/pageview.cpp
     src/views/readerpane.cpp
     src/views/readerstyle.cpp
@@ -90,6 +92,8 @@ set(HEADERS
     src/views/joingroupdialog.h
     src/views/annotationlayer.h
     src/views/askpanel.h
+    src/views/paperpanel.h
+    src/utils/paperids.h
     src/views/pageview.h
     src/views/readerpane.h
     src/views/readerstyle.h
@@ -224,6 +228,7 @@ if(BUILD_DB_TEST)
         src/database/databasemanager.h
         src/models/annotation.cpp
         src/models/pdffile.cpp
+        src/utils/paperids.cpp
     )
     target_include_directories(database_test PRIVATE src)
     target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)

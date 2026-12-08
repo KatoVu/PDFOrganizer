@@ -246,3 +246,63 @@ ApiAiAnswer ApiAiAnswer::fromJson(const QJsonObject& obj)
     answer.cached    = obj.value(QStringLiteral("cached")).toBool();
     return answer;
 }
+
+ApiPaper ApiPaper::fromJson(const QJsonObject& obj)
+{
+    ApiPaper paper;
+    paper.fileId       = obj.value(QStringLiteral("file_id")).toInt(-1);
+    paper.doi          = obj.value(QStringLiteral("doi")).toString();
+    paper.arxivId      = obj.value(QStringLiteral("arxiv_id")).toString();
+    paper.title        = obj.value(QStringLiteral("title")).toString();
+    for (const QJsonValue& author : obj.value(QStringLiteral("authors")).toArray())
+        paper.authors << author.toString();
+    paper.year         = obj.value(QStringLiteral("year")).toInt();
+    paper.venue        = obj.value(QStringLiteral("venue")).toString();
+    paper.abstract     = obj.value(QStringLiteral("abstract")).toString();
+    paper.url          = obj.value(QStringLiteral("url")).toString();
+    paper.workType     = obj.value(QStringLiteral("work_type")).toString();
+    paper.openalexId   = obj.value(QStringLiteral("openalex_id")).toString();
+    paper.citedByCount = obj.value(QStringLiteral("cited_by_count")).toInt(-1);
+    paper.source       = obj.value(QStringLiteral("source")).toString();
+    paper.edited       = obj.value(QStringLiteral("edited")).toBool();
+    return paper;
+}
+
+QJsonObject ApiPaper::toJson() const
+{
+    const auto orNull = [](const QString& value) { return value.isEmpty() ? QJsonValue() : QJsonValue(value); };
+    return {
+        {QStringLiteral("file_id"), fileId},
+        {QStringLiteral("doi"), orNull(doi)},
+        {QStringLiteral("arxiv_id"), orNull(arxivId)},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("authors"), QJsonArray::fromStringList(authors)},
+        {QStringLiteral("year"), year > 0 ? QJsonValue(year) : QJsonValue()},
+        {QStringLiteral("venue"), orNull(venue)},
+        {QStringLiteral("abstract"), orNull(abstract)},
+        {QStringLiteral("url"), orNull(url)},
+        {QStringLiteral("work_type"), orNull(workType)},
+        {QStringLiteral("openalex_id"), orNull(openalexId)},
+        {QStringLiteral("cited_by_count"), citedByCount},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("edited"), edited},
+    };
+}
+
+static QString surname(const QString& name)
+{
+    const QStringList parts = name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    return parts.isEmpty() ? name : parts.last();
+}
+
+QString ApiPaper::shortCitation() const
+{
+    QString who = title;
+    if (authors.size() == 1)
+        who = surname(authors[0]);
+    else if (authors.size() == 2)
+        who = QStringLiteral("%1 and %2").arg(surname(authors[0]), surname(authors[1]));
+    else if (authors.size() > 2)
+        who = surname(authors[0]) + QStringLiteral(" et al.");
+    return year > 0 ? QStringLiteral("%1, %2").arg(who).arg(year) : who;
+}

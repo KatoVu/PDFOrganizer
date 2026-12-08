@@ -31,6 +31,7 @@
 #include "views/readerstyle.h"
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
+#include "views/paperpanel.h"
 #include "views/readerpane.h"
 #include "views/readerwindow.h"
 #include "views/logindialog.h"
@@ -54,6 +55,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGuiApplication>
@@ -349,6 +351,13 @@ void MainWindow::initMenuBar() {
       QStringLiteral("Restore a group you deleted in the last 7 days"));
   connect(m_deletedGroupsAction, &QAction::triggered, this,
           &MainWindow::showDeletedGroups);
+
+  m_exportReferencesAction =
+      fileMenu->addAction(QStringLiteral("&Export References…"));
+  m_exportReferencesAction->setStatusTip(
+      QStringLiteral("Save a group's papers as BibTeX or RIS for a reference manager"));
+  connect(m_exportReferencesAction, &QAction::triggered, this,
+          &MainWindow::exportReferences);
 
   fileMenu->addSeparator();
 
@@ -1046,6 +1055,7 @@ void MainWindow::onFileActivated(const QString &filePath) {
         return;
       new AnnotationLayer(pane, m_store, m_api, uuid);
       new AskPanel(pane, m_store, m_api, m_db, uuid);
+      new PaperPanel(pane, m_store, m_api, m_db, uuid);
     });
     connect(m_reader, &ReaderWindow::currentPaneChanged, this,
             [this](ReaderPane *pane) {
@@ -1839,6 +1849,8 @@ void MainWindow::setCollaborationEnabled(bool enabled) {
     m_signOutAction->setEnabled(enabled);
   if (m_deletedGroupsAction)
     m_deletedGroupsAction->setEnabled(enabled);
+  if (m_exportReferencesAction)
+    m_exportReferencesAction->setEnabled(enabled);
   // Redeeming a share code needs an account for the membership to attach to.
   if (m_joinFolderAction) {
     m_joinFolderAction->setEnabled(enabled);
@@ -2713,6 +2725,52 @@ QString MainWindow::activeFolderPath() const {
 
 int MainWindow::activeGroupId() const {
   return groupIdForFolder(activeFolderPath());
+}
+
+void MainWindow::exportReferences() {
+  ApiGroup group = activeGroup();
+  if (!group.isValid()) {
+    QStringList names;
+    for (const ApiGroup &g : std::as_const(m_groups))
+      names << g.name;
+    if (names.isEmpty()) {
+      QMessageBox::information(
+          this, QStringLiteral("Export References"),
+          QStringLiteral("References are exported per group. Share a folder "
+                         "as a group first."));
+      return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getItem(
+        this, QStringLiteral("Export References"),
+        QStringLiteral("Group to export:"), names, 0, false, &ok);
+    if (!ok)
+      return;
+    group = groupByName(name);
+  }
+
+  QString filter;
+  const QString path = QFileDialog::getSaveFileName(
+      this, QStringLiteral("Export References"),
+      QDir::home().filePath(group.name + QStringLiteral(".bib")),
+      QStringLiteral("BibTeX (*.bib);;RIS (*.ris)"), &filter);
+  if (path.isEmpty())
+    return;
+  const bool ris = path.endsWith(QLatin1String(".ris"), Qt::CaseInsensitive) ||
+                   filter.startsWith(QLatin1String("RIS"));
+  m_api->exportReferences(
+      group.id, ris ? QStringLiteral("ris") : QStringLiteral("bibtex"), -1,
+      [this, path](const QString &text) {
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) ||
+            file.write(text.toUtf8()) < 0 || !file.commit()) {
+          QMessageBox::warning(this, QStringLiteral("Export References"),
+                               QStringLiteral("Could not write %1.").arg(path));
+          return;
+        }
+        showActivity(QStringLiteral("Saved references to %1").arg(path), 5000);
+      },
+      [this](const ApiError &error) { showError(error); });
 }
 
 ApiGroup MainWindow::activeGroup() const { return groupById(activeGroupId()); }

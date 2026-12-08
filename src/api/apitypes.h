@@ -179,6 +179,30 @@ struct ApiAiAnswer
     static ApiAiAnswer fromJson(const QJsonObject& obj);
 };
 
+struct ApiPaper
+{
+    int         fileId = -1;
+    QString     doi;
+    QString     arxivId;
+    QString     title;
+    QStringList authors;
+    int         year = 0;
+    QString     venue;
+    QString     abstract;
+    QString     url;
+    QString     workType;
+    QString     openalexId;
+    int         citedByCount = -1;
+    QString     source;
+    bool        edited = false;
+
+    [[nodiscard]] bool isValid() const { return !title.isEmpty(); }
+    /// "Vaswani et al., 2017" style, or the title when there are no authors.
+    [[nodiscard]] QString shortCitation() const;
+    QJsonObject toJson() const;
+    static ApiPaper fromJson(const QJsonObject& obj);
+};
+
 struct ApiViewer
 {
     int     userId = -1;

@@ -1356,3 +1356,140 @@ def test_ai_requests_are_limited_per_person(alice, bob, gemini, monkeypatch):
     assert limited.status_code == 429
     assert limited.json()["code"] == "ai_rate_limited"
     assert bob.post(f"{base}/explain", json={"selection": "x"}).status_code == 200
+
+
+# ── Paper details and references ──────────────────────────────────────────────
+
+from app.routers import papers as papers_router  # noqa: E402
+
+OPENALEX_WORK = {
+    "id": "https://openalex.org/W2963403868",
+    "doi": "https://doi.org/10.48550/arxiv.1706.03762",
+    "title": "Attention Is All You Need",
+    "publication_year": 2017,
+    "type": "article",
+    "cited_by_count": 120000,
+    "authorships": [
+        {"author": {"display_name": "Ashish Vaswani"}},
+        {"author": {"display_name": "Noam Shazeer"}},
+    ],
+    "primary_location": {
+        "landing_page_url": "https://arxiv.org/abs/1706.03762",
+        "source": {"display_name": "Neural Information Processing Systems"},
+    },
+    "abstract_inverted_index": {"The": [0], "dominant": [1], "models": [2]},
+}
+
+
+@pytest.fixture
+def scholarly(monkeypatch):
+    """Fake OpenAlex and Semantic Scholar: answers keyed by URL path."""
+    answers: dict[str, tuple[int, dict]] = {}
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        status_code, body = answers.get(request.url.path, (404, {}))
+        return httpx.Response(status_code, json=body)
+
+    monkeypatch.setattr(papers_router, "transport", httpx.MockTransport(handle))
+    return answers, asked
+
+
+def test_a_paper_is_looked_up_on_openalex_and_shared_with_the_group(alice, bob, carol, scholarly):
+    answers, _ = scholarly
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, OPENALEX_WORK)
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    assert bob.get(base).status_code == 404
+    found = alice.post(f"{base}/resolve", json={"arxiv_id": "1706.03762"})
+    assert found.status_code == 200, found.text
+    paper = found.json()
+    assert paper["title"] == "Attention Is All You Need"
+    assert paper["authors"] == ["Ashish Vaswani", "Noam Shazeer"]
+    assert paper["year"] == 2017 and paper["venue"] == "Neural Information Processing Systems"
+    assert paper["doi"] == "10.48550/arxiv.1706.03762" and paper["arxiv_id"] == "1706.03762"
+    assert paper["abstract"] == "The dominant models"
+    assert paper["openalex_id"] == "W2963403868" and paper["source"] == "openalex"
+
+    assert bob.get(base).json()["title"] == "Attention Is All You Need"
+    assert carol.get(base).status_code == 404
+
+
+def test_semantic_scholar_fills_in_when_openalex_has_nothing(alice, scholarly):
+    answers, asked = scholarly
+    answers["/graph/v1/paper/DOI:10.1145/3442188.3445922"] = (
+        200,
+        {
+            "title": "On the Dangers of Stochastic Parrots",
+            "authors": [{"name": "Emily M. Bender"}, {"name": "Timnit Gebru"}],
+            "year": 2021,
+            "venue": "FAccT",
+            "externalIds": {"DOI": "10.1145/3442188.3445922"},
+            "citationCount": 4000,
+        },
+    )
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    paper = alice.post(f"{base}/resolve", json={"doi": "10.1145/3442188.3445922"}).json()
+    assert asked[0].startswith("/works/doi:")
+    assert paper["source"] == "semanticscholar" and paper["authors"][1] == "Timnit Gebru"
+
+    missing = alice.post(f"{base}/resolve", json={"doi": "10.9999/nothing.here"})
+    assert missing.status_code == 404 and missing.json()["code"] == "paper_not_found"
+    assert alice.post(f"{base}/resolve", json={"doi": "not a doi"}).status_code == 422
+    assert alice.post(f"{base}/resolve", json={}).status_code == 422
+
+
+def test_details_typed_by_hand_are_kept_over_a_lookup(alice, scholarly):
+    answers, _ = scholarly
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, OPENALEX_WORK)
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    edited = alice.put(
+        base, json={"title": "My Notes Copy", "authors": [" A. Person ", ""], "year": 2020}
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["authors"] == ["A. Person"] and edited.json()["edited"]
+    kept = alice.post(f"{base}/resolve", json={"arxiv_id": "1706.03762"}).json()
+    assert kept["title"] == "My Notes Copy"
+
+
+def test_references_export_as_bibtex_and_ris(alice, scholarly):
+    answers, _ = scholarly
+    work = dict(OPENALEX_WORK, title="Attention & {Everything} 100% Needed")
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, work)
+    group_id = shared_group(alice)
+    known = register_file(alice, group_id, HASH_A, "attention.pdf")
+    conference = dict(OPENALEX_WORK, type="conference-paper")
+    answers["/works/doi:10.1000/conf.1"] = (200, conference)
+    talk = register_file(alice, group_id, hashlib.sha256(b"pdf-c").hexdigest(), "talk.pdf")
+    alice.post(f"/groups/{group_id}/files/{talk['id']}/paper/resolve", json={"doi": "10.1000/conf.1"})
+    register_file(alice, group_id, HASH_B, "Unknown Draft.pdf")
+    alice.post(f"/groups/{group_id}/files/{known['id']}/paper/resolve", json={"arxiv_id": "1706.03762"})
+
+    bib = alice.get(f"/groups/{group_id}/references", params={"format": "bibtex"}).json()
+    assert bib["count"] == 3
+    assert "@inproceedings{vaswani2017attentiona," in bib["text"]
+    assert "booktitle = {Neural Information Processing Systems}" in bib["text"]
+    assert "@article{vaswani2017attention," in bib["text"]
+    assert r"title = {{Attention \& \{Everything\} 100\% Needed}}" in bib["text"]
+    assert "author = {Ashish Vaswani and Noam Shazeer}" in bib["text"]
+    assert "eprint = {1706.03762}" in bib["text"]
+    assert "title = {{Unknown Draft}}" in bib["text"]
+
+    ris = alice.get(f"/groups/{group_id}/references", params={"format": "ris"}).json()["text"]
+    assert "TY  - JOUR" in ris and "AU  - Noam Shazeer" in ris and "PY  - 2017" in ris
+    assert ris.count("ER  - ") == 3 and "TY  - CONF" in ris
+
+    one = alice.get(
+        f"/groups/{group_id}/references", params={"format": "bibtex", "file_id": known["id"]}
+    ).json()
+    assert one["count"] == 1
+    assert alice.get(f"/groups/{group_id}/references", params={"format": "csv"}).status_code == 422

@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = 90.0
     ai_requests_per_hour: int = 60
 
+    # ── Paper metadata ────────────────────────────────────────────────────────
+    # Sent to OpenAlex so its operators can reach whoever runs this server.
+    openalex_mailto: str = ""
+    semantic_scholar_api_key: str = ""
+
     # ── Misc ──────────────────────────────────────────────────────────────────
     cors_origins: list[str] = Field(default_factory=list)
 

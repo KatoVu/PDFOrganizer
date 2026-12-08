@@ -187,6 +187,18 @@ public:
     void askPaper(int groupId, int fileId, const QJsonArray& messages, const QString& paperText,
                   Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
 
+    // ── Paper details and references ──────────────────────────────────────────
+    /// The group's details for a file; not_found when nobody looked it up yet.
+    void paper(int groupId, int fileId, Handler<ApiPaper> onOk, ErrorHandler onError = {});
+    /// Look the paper up by whichever identifiers are non-empty.
+    void resolvePaper(int groupId, int fileId, const QString& doi, const QString& arxivId,
+                      const QString& title, Handler<ApiPaper> onOk, ErrorHandler onError = {});
+    void editPaper(int groupId, int fileId, const ApiPaper& paper, Handler<ApiPaper> onOk,
+                   ErrorHandler onError = {});
+    /// "bibtex" or "ris"; @p fileId -1 exports the whole group.
+    void exportReferences(int groupId, const QString& format, int fileId,
+                          Handler<QString> onOk, ErrorHandler onError = {});
+
     /// Tell the group which file this user is reading; fileId -1 means none.
     /// Re-sent automatically after the socket reconnects.
     void setViewing(int groupId, int fileId);

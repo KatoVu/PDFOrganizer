@@ -138,6 +138,14 @@ bool DatabaseManager::createSchema()
                 created_at TEXT
             )
         )"),
+        // Paper details as last fetched, so the Paper tab and Cite work offline.
+        QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS paper_local (
+                file_uuid  TEXT PRIMARY KEY,
+                json       TEXT NOT NULL,
+                fetched_at TEXT
+            )
+        )"),
         QStringLiteral(R"(
             CREATE TABLE IF NOT EXISTS annotation_cursors (
                 group_id       INTEGER NOT NULL,
@@ -1080,6 +1088,26 @@ QStringList DatabaseManager::pageText(const QString& hash) const
         }
     }
     return pages;
+}
+
+QJsonObject DatabaseManager::paperCache(const QString& fileUuid) const
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT json FROM paper_local WHERE file_uuid = ?"));
+    q.addBindValue(fileUuid);
+    if (q.exec() && q.next())
+        return QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+    return {};
+}
+
+bool DatabaseManager::setPaperCache(const QString& fileUuid, const QJsonObject& json)
+{
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("INSERT OR REPLACE INTO paper_local (file_uuid, json, fetched_at) VALUES (?, ?, ?)"));
+    q.addBindValue(fileUuid);
+    q.addBindValue(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)));
+    q.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    return q.exec();
 }
 
 QList<DatabaseManager::AiLine> DatabaseManager::aiLines(const QString& fileUuid) const

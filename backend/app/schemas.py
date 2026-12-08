@@ -333,3 +333,57 @@ class AiChatRequest(BaseModel):
         if self.messages[-1].role != "user":
             raise ValueError("The last message must be the user's question.")
         return self
+
+
+# ── Paper metadata ────────────────────────────────────────────────────────────
+
+DOI_PATTERN = r"^10\.\d{4,9}/\S+$"
+ARXIV_PATTERN = r"^(\d{4}\.\d{4,5}|[a-z\-]+(\.[A-Z]{2})?/\d{7})$"
+
+
+class PaperOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    file_id: int
+    doi: str | None = None
+    arxiv_id: str | None = None
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    abstract: str | None = None
+    url: str | None = None
+    work_type: str | None = None
+    openalex_id: str | None = None
+    cited_by_count: int | None = None
+    source: str
+    edited: bool = False
+
+
+class PaperResolve(BaseModel):
+    doi: str | None = Field(default=None, max_length=255, pattern=DOI_PATTERN)
+    arxiv_id: str | None = Field(default=None, max_length=64, pattern=ARXIV_PATTERN)
+    title: str | None = Field(default=None, min_length=8, max_length=500)
+
+    @model_validator(mode="after")
+    def _something_to_go_on(self) -> PaperResolve:
+        if not (self.doi or self.arxiv_id or self.title):
+            raise ValueError("Give a DOI, an arXiv id or a title to look up.")
+        return self
+
+
+class PaperEdit(BaseModel):
+    title: str = Field(min_length=1, max_length=2000)
+    authors: list[str] = Field(default_factory=list, max_length=500)
+    year: int | None = Field(default=None, ge=1000, le=3000)
+    venue: str | None = Field(default=None, max_length=1000)
+    doi: str | None = Field(default=None, max_length=255, pattern=DOI_PATTERN)
+    arxiv_id: str | None = Field(default=None, max_length=64, pattern=ARXIV_PATTERN)
+    abstract: str | None = Field(default=None, max_length=20_000)
+    url: str | None = Field(default=None, max_length=2000)
+
+
+class ReferencesOut(BaseModel):
+    format: Literal["bibtex", "ris"]
+    text: str
+    count: int

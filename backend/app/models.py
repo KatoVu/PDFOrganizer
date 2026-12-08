@@ -400,3 +400,34 @@ class AiOutput(Base):
     __table_args__ = (
         UniqueConstraint("group_file_id", "kind", name="uq_ai_outputs_listing_kind"),
     )
+
+
+class PaperMeta(Base):
+    """Bibliographic details for a group's listing of a file.
+
+    Looked up from OpenAlex (Semantic Scholar as fallback) by the identifier a
+    member's client found in the PDF, or typed in by hand. Kept per listing so
+    one group's corrections never show up in another's.
+    """
+
+    __tablename__ = "paper_meta"
+
+    group_file_id: Mapped[int] = mapped_column(
+        ForeignKey("group_files.id", ondelete="CASCADE"), primary_key=True
+    )
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    authors: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    work_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    openalex_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cited_by_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
