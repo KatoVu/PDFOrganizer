@@ -13,13 +13,8 @@ set(CMAKE_AUTOUIC ON)
 
 # ── Find Qt6 ──────────────────────────────────────────────────────────────────
 find_package(Qt6 REQUIRED COMPONENTS
-    Core Widgets Sql Concurrent Network WebSockets
+    Core Widgets Sql Concurrent Network WebSockets Pdf
 )
-
-# Optional: Qt6::Pdf for thumbnail generation (Qt 6.4+)
-find_package(Qt6 QUIET COMPONENTS Pdf)
-
-find_package(Qt6 REQUIRED COMPONENTS WebSockets)
 
 # ── Sources ───────────────────────────────────────────────────────────────────
 set(SOURCES
@@ -48,6 +43,10 @@ set(SOURCES
     src/views/settingsdialog.cpp
     src/views/logindialog.cpp
     src/views/joingroupdialog.cpp
+    src/views/pageview.cpp
+    src/views/readerpane.cpp
+    src/views/readerstyle.cpp
+    src/views/readerwindow.cpp
 
     src/delegates/listdelegate.cpp
     src/delegates/griddelegate.cpp
@@ -80,6 +79,10 @@ set(HEADERS
     src/views/settingsdialog.h
     src/views/logindialog.h
     src/views/joingroupdialog.h
+    src/views/pageview.h
+    src/views/readerpane.h
+    src/views/readerstyle.h
+    src/views/readerwindow.h
     src/delegates/listdelegate.h
     src/delegates/griddelegate.h
     src/delegates/syncbadge.h
@@ -158,15 +161,8 @@ target_link_libraries(PDFOrganizer PRIVATE
     Qt6::Concurrent
     Qt6::Network
     Qt6::WebSockets
+    Qt6::Pdf
 )
-
-if(Qt6Pdf_FOUND)
-    target_link_libraries(PDFOrganizer PRIVATE Qt6::Pdf)
-    target_compile_definitions(PDFOrganizer PRIVATE HAVE_QT_PDF)
-    message(STATUS "Qt6::Pdf found — native thumbnail generation enabled")
-else()
-    message(STATUS "Qt6::Pdf not found — placeholder thumbnails will be used")
-endif()
 
 # ── Platform-specific ─────────────────────────────────────────────────────────
 if(WIN32)

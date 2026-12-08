@@ -1,0 +1,764 @@
+#include "readerpane.h"
+
+#include "database/databasemanager.h"
+#include "utils/pdfopener.h"
+#include "views/readerstyle.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QFileInfo>
+#include <QFrame>
+#include <QGraphicsOpacityEffect>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QPdfBookmarkModel>
+#include <QPdfDocument>
+#include <QPdfPageRenderer>
+#include <QPdfSearchModel>
+#include <QPropertyAnimation>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollBar>
+#include <QSettings>
+#include <QShortcut>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+using ReaderStyle::Icon;
+
+namespace {
+
+QToolButton* iconButton(Icon icon, const QString& tip, const QString& objectName, QWidget* parent)
+{
+    auto* button = new QToolButton(parent);
+    button->setObjectName(objectName);
+    button->setIcon(ReaderStyle::icon(icon));
+    button->setIconSize(QSize(18, 18));
+    button->setToolTip(tip);
+    button->setAutoRaise(true);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::NoFocus);
+    return button;
+}
+
+QString cleanTitle(const QString& metadataTitle, const QString& filePath)
+{
+    static const QRegularExpression junk(QStringLiteral(R"((\.(docx?|tex|dvi|pdf|indd)$)|^untitled$|^microsoft word)"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    const QString title = metadataTitle.simplified();
+    if (title.size() > 3 && !junk.match(title).hasMatch())
+        return title;
+    return QFileInfo(filePath).completeBaseName();
+}
+
+constexpr int kThumbWidth = 112;
+
+}
+
+ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* parent)
+    : QWidget(parent)
+    , m_filePath(filePath)
+    , m_title(QFileInfo(filePath).completeBaseName())
+    , m_db(db)
+    , m_doc(new QPdfDocument(this))
+{
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(buildStrip());
+
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_splitter->setChildrenCollapsible(false);
+    m_splitter->setHandleWidth(1);
+
+    m_center = new QWidget(m_splitter);
+    auto* centerLayout = new QVBoxLayout(m_center);
+    centerLayout->setContentsMargins(0, 0, 0, 0);
+    m_centerStack = new QStackedWidget(m_center);
+    centerLayout->addWidget(m_centerStack);
+
+    m_view = new PageView(m_centerStack);
+    m_view->setDocument(m_doc);
+    m_view->viewport()->installEventFilter(this);
+    m_centerStack->addWidget(m_view);
+
+    auto* errorPage = new QWidget(m_centerStack);
+    auto* errorLayout = new QVBoxLayout(errorPage);
+    errorLayout->addStretch();
+    m_errorLabel = new QLabel(errorPage);
+    m_errorLabel->setObjectName(QStringLiteral("readerEmpty"));
+    m_errorLabel->setAlignment(Qt::AlignCenter);
+    m_errorLabel->setWordWrap(true);
+    errorLayout->addWidget(m_errorLabel);
+    auto* external = new QPushButton(tr("Open in system viewer"), errorPage);
+    connect(external, &QPushButton::clicked, this, [this] { PdfOpener::open(m_filePath); });
+    errorLayout->addWidget(external, 0, Qt::AlignHCenter);
+    errorLayout->addStretch();
+    m_centerStack->addWidget(errorPage);
+
+    m_splitter->addWidget(buildLeftDrawer());
+    m_splitter->addWidget(m_center);
+    m_rightDrawer = new QTabWidget(m_splitter);
+    m_rightDrawer->setObjectName(QStringLiteral("readerDrawer"));
+    m_rightDrawer->setDocumentMode(true);
+    m_rightDrawer->setMinimumWidth(280);
+    m_splitter->addWidget(m_rightDrawer);
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setStretchFactor(2, 0);
+    m_leftDrawer->hide();
+    m_rightDrawer->hide();
+    layout->addWidget(m_splitter, 1);
+
+    const QByteArray splitterState = QSettings().value(QStringLiteral("reader/splitter")).toByteArray();
+    if (!splitterState.isEmpty())
+        m_splitter->restoreState(splitterState);
+    m_leftDrawer->hide();
+    m_rightDrawer->hide();
+    connect(m_splitter, &QSplitter::splitterMoved, this, &ReaderPane::saveSplitter);
+
+    buildPill(m_center);
+    buildPopover(m_center);
+    buildSearch(m_center);
+    installShortcuts();
+
+    connect(m_view, &PageView::currentPageChanged, this, &ReaderPane::updatePageLabel);
+    connect(m_view, &PageView::zoomChanged, this, &ReaderPane::updateZoomLabel);
+    connect(m_view, &PageView::pointerMoved, this, &ReaderPane::bumpPill);
+    connect(m_view, &PageView::selectionFinished, this, &ReaderPane::showPopover);
+    connect(m_view, &PageView::selectionCleared, m_popover, &QWidget::hide);
+    connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        if (m_popover->isVisible())
+            showPopover();
+        requestVisibleThumbnails();
+    });
+
+    addPopoverAction(CopySlot, tr("Copy"), [this] {
+        QApplication::clipboard()->setText(m_view->selectedText());
+        m_view->clearSelection();
+    });
+
+    load();
+}
+
+ReaderPane::~ReaderPane()
+{
+    if (isLoaded() && !m_restorePending) {
+        m_db->saveReadingPosition(m_filePath,
+                                  {m_view->currentPage(), m_view->fitsWidth() ? 0.0 : m_view->zoom()});
+    }
+}
+
+bool ReaderPane::isLoaded() const
+{
+    return m_doc->status() == QPdfDocument::Status::Ready;
+}
+
+void ReaderPane::load()
+{
+    const QPdfDocument::Error error = m_doc->load(m_filePath);
+    if (error != QPdfDocument::Error::None) {
+        switch (error) {
+        case QPdfDocument::Error::FileNotFound:
+            m_errorLabel->setText(tr("This file is no longer on disk.\nIt may have been moved or deleted."));
+            break;
+        case QPdfDocument::Error::IncorrectPassword:
+            m_errorLabel->setText(tr("This PDF is password-protected.\nOpen it in your system viewer to unlock it."));
+            break;
+        default:
+            m_errorLabel->setText(tr("This PDF could not be read. It may be damaged or use an unsupported format."));
+            break;
+        }
+        m_centerStack->setCurrentIndex(1);
+        m_pill->hide();
+        return;
+    }
+
+    m_title = cleanTitle(m_doc->metaData(QPdfDocument::MetaDataField::Title).toString(), m_filePath);
+    m_titleLabel->setText(m_title);
+    m_titleLabel->setToolTip(m_filePath);
+
+    m_outline->setDocument(m_doc);
+    m_outlineStack->setCurrentIndex(m_outline->rowCount() > 0 ? 0 : 1);
+    if (m_outline->rowCount() == 0)
+        m_leftDrawer->setCurrentIndex(1);
+
+    m_thumbs->clear();
+    m_thumbsRequested.clear();
+    for (int i = 0; i < m_doc->pageCount(); ++i) {
+        const QSizeF size = m_doc->pagePointSize(i);
+        const int height = size.width() > 0 ? int(kThumbWidth * size.height() / size.width()) : kThumbWidth;
+        QPixmap blank(kThumbWidth, height);
+        blank.fill(Qt::white);
+        auto* item = new QListWidgetItem(QIcon(blank), m_doc->pageLabel(i), m_thumbs);
+        item->setSizeHint(QSize(kThumbWidth + 24, height + 28));
+        item->setTextAlignment(Qt::AlignHCenter);
+    }
+    updatePageLabel();
+    updateZoomLabel();
+}
+
+void ReaderPane::restorePosition()
+{
+    m_restorePending = false;
+    if (!isLoaded())
+        return;
+    const DatabaseManager::ReadingPosition position = m_db->readingPosition(m_filePath);
+    if (position.zoom > 0)
+        m_view->setZoom(position.zoom);
+    if (position.page > 0)
+        m_view->goToPage(position.page);
+    updatePageLabel();
+    updateZoomLabel();
+}
+
+QWidget* ReaderPane::buildStrip()
+{
+    m_strip = new QWidget(this);
+    m_strip->setObjectName(QStringLiteral("readerStrip"));
+    m_strip->setAttribute(Qt::WA_StyledBackground);
+    auto* layout = new QHBoxLayout(m_strip);
+    layout->setContentsMargins(8, 4, 8, 4);
+    layout->setSpacing(4);
+
+    m_leftToggle = iconButton(Icon::PanelLeft, tr("Outline and pages  ["), QStringLiteral("readerStripButton"), m_strip);
+    m_leftToggle->setCheckable(true);
+    connect(m_leftToggle, &QToolButton::clicked, this, &ReaderPane::toggleLeftDrawer);
+    layout->addWidget(m_leftToggle);
+
+    m_titleLabel = new QLabel(m_title, m_strip);
+    m_titleLabel->setObjectName(QStringLiteral("readerTitle"));
+    m_titleLabel->setMinimumWidth(40);
+    m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addSpacing(4);
+    layout->addWidget(m_titleLabel, 1);
+
+    m_stripExtras = new QHBoxLayout;
+    m_stripExtras->setSpacing(4);
+    layout->addLayout(m_stripExtras);
+
+    m_pageLabel = new QLabel(m_strip);
+    m_pageLabel->setObjectName(QStringLiteral("readerPageLabel"));
+    layout->addSpacing(8);
+    layout->addWidget(m_pageLabel);
+    layout->addSpacing(4);
+
+    auto* search = iconButton(Icon::Search, tr("Find in paper  /"), QStringLiteral("readerStripButton"), m_strip);
+    connect(search, &QToolButton::clicked, this, &ReaderPane::openSearch);
+    layout->addWidget(search);
+
+    auto* more = iconButton(Icon::More, tr("More"), QStringLiteral("readerStripButton"), m_strip);
+    more->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(more);
+    menu->addAction(tr("Open in system viewer"), this, [this] { PdfOpener::open(m_filePath); });
+    menu->addAction(tr("Show in folder"), this, [this] { PdfOpener::reveal(m_filePath); });
+    menu->addSeparator();
+    menu->addAction(tr("Focus mode (F)"), this, [this] { setFocusMode(!m_focusMode); });
+    more->setMenu(menu);
+    layout->addWidget(more);
+
+    m_rightToggle = iconButton(Icon::PanelRight, tr("Side panel  ]"), QStringLiteral("readerStripButton"), m_strip);
+    m_rightToggle->setCheckable(true);
+    m_rightToggle->hide();
+    connect(m_rightToggle, &QToolButton::clicked, this, &ReaderPane::toggleRightDrawer);
+    layout->addWidget(m_rightToggle);
+    return m_strip;
+}
+
+QWidget* ReaderPane::buildLeftDrawer()
+{
+    m_leftDrawer = new QTabWidget(this);
+    m_leftDrawer->setObjectName(QStringLiteral("readerDrawer"));
+    m_leftDrawer->setDocumentMode(true);
+    m_leftDrawer->setMinimumWidth(200);
+
+    m_outline = new QPdfBookmarkModel(this);
+    m_outlineStack = new QStackedWidget(m_leftDrawer);
+    m_outlineView = new QTreeView(m_outlineStack);
+    m_outlineView->setObjectName(QStringLiteral("readerOutline"));
+    m_outlineView->setModel(m_outline);
+    m_outlineView->setHeaderHidden(true);
+    m_outlineView->setUniformRowHeights(true);
+    m_outlineView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_outlineView->setExpandsOnDoubleClick(false);
+    connect(m_outlineView, &QTreeView::activated, this, [this](const QModelIndex& index) {
+        m_view->goToPage(index.data(int(QPdfBookmarkModel::Role::Page)).toInt(),
+                         index.data(int(QPdfBookmarkModel::Role::Location)).toPointF());
+    });
+    connect(m_outlineView, &QTreeView::clicked, m_outlineView, &QTreeView::activated);
+    m_outlineStack->addWidget(m_outlineView);
+    auto* noOutline = new QLabel(tr("This PDF has no outline."), m_outlineStack);
+    noOutline->setObjectName(QStringLiteral("readerEmpty"));
+    noOutline->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    m_outlineStack->addWidget(noOutline);
+    m_leftDrawer->addTab(m_outlineStack, tr("Outline"));
+
+    m_thumbs = new QListWidget(m_leftDrawer);
+    m_thumbs->setViewMode(QListView::ListMode);
+    m_thumbs->setIconSize(QSize(kThumbWidth, kThumbWidth * 2));
+    m_thumbs->setUniformItemSizes(false);
+    m_thumbs->setSpacing(4);
+    m_thumbs->setFlow(QListView::TopToBottom);
+    m_thumbs->setViewMode(QListView::IconMode);
+    m_thumbs->setMovement(QListView::Static);
+    m_thumbs->setResizeMode(QListView::Adjust);
+    m_thumbs->setWrapping(false);
+    connect(m_thumbs, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem* item) { m_view->goToPage(m_thumbs->row(item)); });
+    connect(m_thumbs->verticalScrollBar(), &QScrollBar::valueChanged, this, &ReaderPane::requestVisibleThumbnails);
+    m_leftDrawer->addTab(m_thumbs, tr("Pages"));
+    connect(m_leftDrawer, &QTabWidget::currentChanged, this, &ReaderPane::requestVisibleThumbnails);
+
+    m_thumbRenderer = new QPdfPageRenderer(this);
+    m_thumbRenderer->setRenderMode(QPdfPageRenderer::RenderMode::MultiThreaded);
+    m_thumbRenderer->setDocument(m_doc);
+    connect(m_thumbRenderer, &QPdfPageRenderer::pageRendered, this,
+            [this](int page, QSize, const QImage& image) {
+                if (QListWidgetItem* item = m_thumbs->item(page)) {
+                    QPixmap pix = QPixmap::fromImage(image);
+                    pix.setDevicePixelRatio(devicePixelRatioF());
+                    item->setIcon(QIcon(pix));
+                }
+            });
+    return m_leftDrawer;
+}
+
+void ReaderPane::requestVisibleThumbnails()
+{
+    if (!m_leftDrawer->isVisible() || m_leftDrawer->currentWidget() != m_thumbs || !isLoaded())
+        return;
+    const QRect visible = m_thumbs->viewport()->rect();
+    for (int i = 0; i < m_thumbs->count(); ++i) {
+        if (m_thumbsRequested.contains(i))
+            continue;
+        const QRect r = m_thumbs->visualItemRect(m_thumbs->item(i));
+        if (r.bottom() < visible.top() - 400 || r.top() > visible.bottom() + 400)
+            continue;
+        m_thumbsRequested.insert(i);
+        const QSizeF size = m_doc->pagePointSize(i);
+        const qreal scale = devicePixelRatioF();
+        const int height = size.width() > 0 ? int(kThumbWidth * size.height() / size.width()) : kThumbWidth;
+        m_thumbRenderer->requestPage(i, QSize(int(kThumbWidth * scale), int(height * scale)));
+    }
+}
+
+void ReaderPane::buildPill(QWidget* host)
+{
+    m_pill = new QFrame(host);
+    m_pill->setObjectName(QStringLiteral("readerPill"));
+    auto* layout = new QHBoxLayout(m_pill);
+    layout->setContentsMargins(6, 4, 6, 4);
+    layout->setSpacing(2);
+
+    const struct {
+        PageView::Tool tool;
+        Icon icon;
+        QString tip;
+    } tools[] = {
+        {PageView::Tool::Select, Icon::Select, tr("Select text  V")},
+        {PageView::Tool::Highlight, Icon::Highlight, tr("Highlight  H")},
+        {PageView::Tool::Underline, Icon::Underline, tr("Underline  U")},
+        {PageView::Tool::Note, Icon::Note, tr("Pin a note  N")},
+        {PageView::Tool::Pen, Icon::Pen, tr("Draw  P")},
+    };
+    for (const auto& entry : tools) {
+        QToolButton* button = iconButton(entry.icon, entry.tip, QStringLiteral("readerPillButton"), m_pill);
+        button->setCheckable(true);
+        button->setChecked(entry.tool == PageView::Tool::Select);
+        const PageView::Tool tool = entry.tool;
+        connect(button, &QToolButton::clicked, this, [this, tool] { setTool(tool); });
+        layout->addWidget(button);
+        m_toolButtons << button;
+    }
+
+    auto* divider = new QFrame(m_pill);
+    divider->setObjectName(QStringLiteral("readerPillDivider"));
+    divider->setFixedSize(1, 18);
+    layout->addSpacing(4);
+    layout->addWidget(divider);
+    layout->addSpacing(4);
+
+    QToolButton* zoomOut = iconButton(Icon::ZoomOut, tr("Zoom out  Ctrl+-"), QStringLiteral("readerPillButton"), m_pill);
+    connect(zoomOut, &QToolButton::clicked, this, [this] { m_view->zoomBy(1 / 1.2); });
+    layout->addWidget(zoomOut);
+    m_zoomLabel = new QToolButton(m_pill);
+    m_zoomLabel->setObjectName(QStringLiteral("readerZoomLabel"));
+    m_zoomLabel->setToolTip(tr("Fit to width  Ctrl+0"));
+    m_zoomLabel->setCursor(Qt::PointingHandCursor);
+    m_zoomLabel->setFocusPolicy(Qt::NoFocus);
+    connect(m_zoomLabel, &QToolButton::clicked, this, [this] { m_view->fitWidth(); });
+    layout->addWidget(m_zoomLabel);
+    QToolButton* zoomIn = iconButton(Icon::ZoomIn, tr("Zoom in  Ctrl++"), QStringLiteral("readerPillButton"), m_pill);
+    connect(zoomIn, &QToolButton::clicked, this, [this] { m_view->zoomBy(1.2); });
+    layout->addWidget(zoomIn);
+
+    m_pillOpacity = new QGraphicsOpacityEffect(m_pill);
+    m_pillOpacity->setOpacity(1.0);
+    m_pill->setGraphicsEffect(m_pillOpacity);
+    m_pillFade = new QPropertyAnimation(m_pillOpacity, "opacity", this);
+    m_pillFade->setDuration(260);
+    m_pillFade->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_pillFade, &QPropertyAnimation::finished, this, [this] {
+        if (m_pillOpacity->opacity() < 0.01)
+            m_pill->hide();
+    });
+    m_pillTimer = new QTimer(this);
+    m_pillTimer->setSingleShot(true);
+    m_pillTimer->setInterval(2400);
+    connect(m_pillTimer, &QTimer::timeout, this, &ReaderPane::fadePill);
+    m_pill->installEventFilter(this);
+    m_pill->adjustSize();
+    m_pillTimer->start();
+}
+
+void ReaderPane::bumpPill()
+{
+    if (!isLoaded())
+        return;
+    if (!m_pill->isVisible() || m_pillOpacity->opacity() < 1.0) {
+        m_pillFade->stop();
+        m_pill->show();
+        m_pill->raise();
+        m_pillFade->setStartValue(m_pillOpacity->opacity());
+        m_pillFade->setEndValue(1.0);
+        m_pillFade->setDuration(140);
+        m_pillFade->start();
+    }
+    m_pillTimer->start();
+}
+
+void ReaderPane::fadePill()
+{
+    if (m_pill->underMouse() || m_view->tool() != PageView::Tool::Select) {
+        m_pillTimer->start();
+        return;
+    }
+    m_pillFade->stop();
+    m_pillFade->setStartValue(m_pillOpacity->opacity());
+    m_pillFade->setEndValue(0.0);
+    m_pillFade->setDuration(420);
+    m_pillFade->start();
+}
+
+void ReaderPane::buildPopover(QWidget* host)
+{
+    m_popover = new QFrame(host);
+    m_popover->setObjectName(QStringLiteral("readerPopover"));
+    m_popoverLayout = new QHBoxLayout(m_popover);
+    m_popoverLayout->setContentsMargins(4, 4, 4, 4);
+    m_popoverLayout->setSpacing(0);
+    m_popover->hide();
+}
+
+void ReaderPane::addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler)
+{
+    auto* button = new QPushButton(text, m_popover);
+    button->setObjectName(QStringLiteral("readerPopoverButton"));
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::NoFocus);
+    connect(button, &QPushButton::clicked, this, [this, handler] {
+        handler();
+        m_popover->hide();
+    });
+    int index = 0;
+    while (index < m_popoverSlots.size() && m_popoverSlots[index] < slot)
+        ++index;
+    m_popoverSlots.insert(index, slot);
+    m_popoverLayout->insertWidget(index, button);
+    m_popover->adjustSize();
+}
+
+void ReaderPane::showPopover()
+{
+    const QRect selection = m_view->selectionRect();
+    if (selection.isEmpty()) {
+        m_popover->hide();
+        return;
+    }
+    m_popover->adjustSize();
+    const QPoint topLeft = m_view->viewport()->mapTo(m_center, selection.topLeft());
+    const QPoint bottomLeft = m_view->viewport()->mapTo(m_center, selection.bottomLeft());
+    const int width = m_popover->width();
+    const int height = m_popover->height();
+    int x = topLeft.x() + selection.width() / 2 - width / 2;
+    int y = topLeft.y() - height - 8;
+    if (y < 8)
+        y = bottomLeft.y() + 8;
+    x = qBound(8, x, m_center->width() - width - 8);
+    y = qBound(8, y, m_center->height() - height - 8);
+    m_popover->move(x, y);
+    m_popover->show();
+    m_popover->raise();
+}
+
+void ReaderPane::buildSearch(QWidget* host)
+{
+    m_search = new QPdfSearchModel(this);
+    m_search->setDocument(m_doc);
+    m_view->setSearchModel(m_search);
+
+    m_searchBar = new QFrame(host);
+    m_searchBar->setObjectName(QStringLiteral("readerSearch"));
+    auto* layout = new QHBoxLayout(m_searchBar);
+    layout->setContentsMargins(8, 3, 4, 3);
+    layout->setSpacing(2);
+    m_searchEdit = new QLineEdit(m_searchBar);
+    m_searchEdit->setPlaceholderText(tr("Find in paper"));
+    m_searchEdit->installEventFilter(this);
+    layout->addWidget(m_searchEdit);
+    m_searchCount = new QLabel(m_searchBar);
+    m_searchCount->setObjectName(QStringLiteral("readerSearchCount"));
+    layout->addWidget(m_searchCount);
+    QToolButton* previous = iconButton(Icon::Up, tr("Previous  Shift+Enter"), QStringLiteral("readerStripButton"), m_searchBar);
+    connect(previous, &QToolButton::clicked, this, [this] { stepSearch(-1); });
+    layout->addWidget(previous);
+    QToolButton* next = iconButton(Icon::Down, tr("Next  Enter"), QStringLiteral("readerStripButton"), m_searchBar);
+    connect(next, &QToolButton::clicked, this, [this] { stepSearch(1); });
+    layout->addWidget(next);
+    QToolButton* close = iconButton(Icon::Close, tr("Close  Esc"), QStringLiteral("readerStripButton"), m_searchBar);
+    connect(close, &QToolButton::clicked, this, &ReaderPane::closeSearch);
+    layout->addWidget(close);
+    m_searchBar->hide();
+
+    m_searchDebounce = new QTimer(this);
+    m_searchDebounce->setSingleShot(true);
+    m_searchDebounce->setInterval(250);
+    connect(m_searchEdit, &QLineEdit::textChanged, m_searchDebounce, qOverload<>(&QTimer::start));
+    connect(m_searchDebounce, &QTimer::timeout, this, [this] {
+        m_searchIndex = -1;
+        m_search->setSearchString(m_searchEdit->text().trimmed());
+        updateSearchCount();
+    });
+    const auto onResults = [this] {
+        if (m_searchIndex < 0 && m_search->rowCount({}) > 0) {
+            m_searchIndex = 0;
+            for (int i = 0; i < m_search->rowCount({}); ++i) {
+                if (m_search->resultAtIndex(i).page() >= m_view->currentPage()) {
+                    m_searchIndex = i;
+                    break;
+                }
+            }
+            m_view->showSearchResult(m_searchIndex);
+        }
+        updateSearchCount();
+    };
+    connect(m_search, &QAbstractItemModel::rowsInserted, this, onResults);
+    connect(m_search, &QAbstractItemModel::modelReset, this, onResults);
+}
+
+void ReaderPane::openSearch()
+{
+    if (!isLoaded())
+        return;
+    m_searchBar->show();
+    m_searchBar->raise();
+    positionOverlays();
+    m_searchEdit->setFocus();
+    m_searchEdit->selectAll();
+}
+
+void ReaderPane::closeSearch()
+{
+    m_searchBar->hide();
+    m_searchEdit->clear();
+    m_search->setSearchString({});
+    m_searchIndex = -1;
+    m_view->showSearchResult(-1);
+    m_view->setFocus();
+}
+
+void ReaderPane::stepSearch(int delta)
+{
+    const int count = m_search->rowCount({});
+    if (count == 0)
+        return;
+    m_searchIndex = ((m_searchIndex < 0 ? 0 : m_searchIndex + delta) % count + count) % count;
+    m_view->showSearchResult(m_searchIndex);
+    updateSearchCount();
+}
+
+void ReaderPane::updateSearchCount()
+{
+    const int count = m_search->rowCount({});
+    if (m_searchEdit->text().trimmed().isEmpty())
+        m_searchCount->clear();
+    else if (count == 0)
+        m_searchCount->setText(tr("No matches"));
+    else
+        m_searchCount->setText(tr("%1 of %2").arg(qMax(1, m_searchIndex + 1)).arg(count));
+    m_searchBar->adjustSize();
+    positionOverlays();
+}
+
+void ReaderPane::installShortcuts()
+{
+    const auto bind = [this](const QKeySequence& keys, auto&& fn) {
+        auto* shortcut = new QShortcut(keys, this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, fn);
+    };
+    bind(QKeySequence::Find, [this] { openSearch(); });
+    bind(QKeySequence(Qt::Key_Slash), [this] { openSearch(); });
+    bind(QKeySequence::FindNext, [this] { stepSearch(1); });
+    bind(QKeySequence::FindPrevious, [this] { stepSearch(-1); });
+    bind(QKeySequence(Qt::Key_V), [this] { setTool(PageView::Tool::Select); });
+    bind(QKeySequence(Qt::Key_H), [this] { setTool(PageView::Tool::Highlight); });
+    bind(QKeySequence(Qt::Key_U), [this] { setTool(PageView::Tool::Underline); });
+    bind(QKeySequence(Qt::Key_N), [this] { setTool(PageView::Tool::Note); });
+    bind(QKeySequence(Qt::Key_P), [this] { setTool(PageView::Tool::Pen); });
+    bind(QKeySequence(Qt::Key_BracketLeft), [this] { toggleLeftDrawer(); });
+    bind(QKeySequence(Qt::Key_BracketRight), [this] { toggleRightDrawer(); });
+    bind(QKeySequence(Qt::Key_F), [this] { setFocusMode(!m_focusMode); });
+    bind(QKeySequence::ZoomIn, [this] { m_view->zoomBy(1.2); });
+    bind(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomBy(1.2); });
+    bind(QKeySequence::ZoomOut, [this] { m_view->zoomBy(1 / 1.2); });
+    bind(QKeySequence(Qt::CTRL | Qt::Key_0), [this] { m_view->fitWidth(); });
+    bind(QKeySequence(Qt::Key_Escape), [this] {
+        if (m_popover->isVisible())
+            m_view->clearSelection();
+        else if (m_view->tool() != PageView::Tool::Select)
+            setTool(PageView::Tool::Select);
+        else if (m_focusMode)
+            setFocusMode(false);
+    });
+}
+
+void ReaderPane::setTool(PageView::Tool tool)
+{
+    m_view->setTool(tool);
+    m_view->clearSelection();
+    const PageView::Tool order[] = {PageView::Tool::Select, PageView::Tool::Highlight, PageView::Tool::Underline,
+                                    PageView::Tool::Note, PageView::Tool::Pen};
+    for (int i = 0; i < m_toolButtons.size(); ++i)
+        m_toolButtons[i]->setChecked(order[i] == tool);
+    bumpPill();
+    emit toolChanged(tool);
+}
+
+void ReaderPane::setFocusMode(bool on)
+{
+    m_focusMode = on;
+    m_strip->setVisible(!on);
+    if (on) {
+        m_leftDrawer->hide();
+        m_rightDrawer->hide();
+    }
+    m_leftToggle->setChecked(m_leftDrawer->isVisible());
+    m_rightToggle->setChecked(m_rightDrawer->isVisible());
+    m_view->setFocus();
+}
+
+void ReaderPane::toggleLeftDrawer()
+{
+    m_leftDrawer->setVisible(!m_leftDrawer->isVisible());
+    m_leftToggle->setChecked(m_leftDrawer->isVisible());
+    requestVisibleThumbnails();
+}
+
+void ReaderPane::toggleRightDrawer()
+{
+    if (m_rightDrawer->count() == 0)
+        return;
+    m_rightDrawer->setVisible(!m_rightDrawer->isVisible());
+    m_rightToggle->setChecked(m_rightDrawer->isVisible());
+}
+
+void ReaderPane::addDrawerTab(QWidget* page, const QString& label)
+{
+    m_rightDrawer->addTab(page, label);
+    m_rightToggle->show();
+}
+
+void ReaderPane::showDrawerTab(QWidget* page)
+{
+    m_rightDrawer->setCurrentWidget(page);
+    m_rightDrawer->show();
+    m_rightToggle->setChecked(true);
+    if (m_focusMode)
+        setFocusMode(false);
+}
+
+void ReaderPane::saveSplitter()
+{
+    QSettings().setValue(QStringLiteral("reader/splitter"), m_splitter->saveState());
+}
+
+void ReaderPane::updateZoomLabel()
+{
+    m_zoomLabel->setText(m_view->fitsWidth() ? tr("Fit") : QStringLiteral("%1%").arg(qRound(m_view->zoom() * 100)));
+}
+
+void ReaderPane::updatePageLabel()
+{
+    if (!isLoaded()) {
+        m_pageLabel->clear();
+        return;
+    }
+    const int page = m_view->currentPage();
+    const QString label = m_doc->pageLabel(page);
+    m_pageLabel->setText(tr("%1 / %2").arg(label.isEmpty() ? QString::number(page + 1) : label).arg(m_doc->pageCount()));
+    if (m_leftDrawer->isVisible() && m_thumbs->currentRow() != page) {
+        QSignalBlocker block(m_thumbs);
+        m_thumbs->setCurrentRow(page);
+    }
+}
+
+void ReaderPane::positionOverlays()
+{
+    if (!m_center)
+        return;
+    const int scrollbar = m_view->verticalScrollBar()->isVisible() ? m_view->verticalScrollBar()->width() : 0;
+    const int usable = m_center->width() - scrollbar;
+    m_pill->adjustSize();
+    m_pill->move((usable - m_pill->width()) / 2, m_center->height() - m_pill->height() - 18);
+    if (m_searchBar->isVisible()) {
+        m_searchBar->adjustSize();
+        m_searchBar->move(usable - m_searchBar->width() - 14, 12);
+    }
+}
+
+void ReaderPane::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    positionOverlays();
+}
+
+bool ReaderPane::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_view->viewport() && event->type() == QEvent::Resize) {
+        positionOverlays();
+        if (m_restorePending && m_view->viewport()->width() > 100)
+            QTimer::singleShot(0, this, &ReaderPane::restorePosition);
+        if (m_popover->isVisible())
+            showPopover();
+    } else if (watched == m_pill && event->type() == QEvent::Leave) {
+        m_pillTimer->start();
+    } else if (watched == m_searchEdit && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+            m_searchDebounce->stop();
+            if (m_search->searchString() != m_searchEdit->text().trimmed()) {
+                m_searchIndex = -1;
+                m_search->setSearchString(m_searchEdit->text().trimmed());
+            } else {
+                stepSearch(key->modifiers() & Qt::ShiftModifier ? -1 : 1);
+            }
+            return true;
+        }
+        if (key->key() == Qt::Key_Escape) {
+            closeSearch();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}

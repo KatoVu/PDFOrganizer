@@ -8,10 +8,7 @@
 #include <QFutureWatcher>
 #include <QDebug>
 
-#ifdef HAVE_QT_PDF
-#  include <QPdfDocument>
-#  include <QPdfPageRenderer>
-#endif
+#include <QPdfDocument>
 
 ThumbnailGenerator::ThumbnailGenerator(QObject* parent)
     : QObject(parent)
@@ -48,7 +45,6 @@ void ThumbnailGenerator::cancelThumbnail(const QString& /*filePath*/)
 
 QPixmap ThumbnailGenerator::renderThumbnail(const QString& filePath, QSize size)
 {
-#ifdef HAVE_QT_PDF
     QPdfDocument doc;
 
     if (doc.load(filePath) == QPdfDocument::Error::None && doc.pageCount() > 0) {
@@ -73,7 +69,6 @@ QPixmap ThumbnailGenerator::renderThumbnail(const QString& filePath, QSize size)
             return pixmap;
         }
     }
-#endif
     return makePlaceholder(QFileInfo(filePath).fileName(), size);
 }
 

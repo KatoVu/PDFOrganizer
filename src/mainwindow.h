@@ -37,6 +37,7 @@ class FolderPanel;
 class ListView;
 class GridView;
 class RecentView;
+class ReaderWindow;
 class TagManagerDialog;
 
 /// A create, rename, or delete of a tag *name* — as opposed to assigning one
@@ -558,6 +559,7 @@ private:
     GridView*        m_gridView    = nullptr;
     QTabWidget*      m_rightTabs   = nullptr;
     RecentView*      m_recentView  = nullptr;
+    ReaderWindow*    m_reader      = nullptr;
     QLabel*          m_detailTitle = nullptr;
     QLabel*          m_detailMeta  = nullptr;
     QLabel*          m_groupHeader = nullptr;

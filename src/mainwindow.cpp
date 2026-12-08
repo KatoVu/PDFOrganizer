@@ -26,6 +26,8 @@
 #include "views/gridview.h"
 #include "views/joingroupdialog.h"
 #include "views/listview.h"
+#include "views/readerstyle.h"
+#include "views/readerwindow.h"
 #include "views/logindialog.h"
 #include "views/recentview.h"
 #include "views/settingsdialog.h"
@@ -989,7 +991,13 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
 }
 
 void MainWindow::onFileActivated(const QString &filePath) {
-  m_pdfCtrl->openPdf(filePath);
+  if (!m_reader)
+    m_reader = new ReaderWindow(m_db, this);
+  m_reader->open(filePath);
+  m_reader->show();
+  m_reader->raise();
+  m_reader->activateWindow();
+  m_pdfCtrl->recordOpened(filePath);
 }
 
 void MainWindow::onFileSelected(const QString &filePath) {
@@ -4634,7 +4642,7 @@ void MainWindow::applyDarkTheme(bool enabled) {
     return;
   }
 
-  qApp->setStyleSheet(QStringLiteral(R"(
+  qApp->setStyleSheet(ReaderStyle::styleSheet() + QStringLiteral(R"(
         QWidget {
             background-color: #1e2024;
             color: #e0e3e8;

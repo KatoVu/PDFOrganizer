@@ -75,6 +75,13 @@ int main(int argc, char** argv)
     check(db.folderForGroup(7) == sub, "and its group link");
     check(db.fileUuid(path) == uuid, "and its identity");
 
+    // ── Reader position ───────────────────────────────────────────────────────
+    check(db.readingPosition(path).page == 0 && db.readingPosition(path).zoom == 0,
+          "a file opens at page 1, fit to width");
+    db.saveReadingPosition(path, {12, 1.5});
+    check(db.readingPosition(path).page == 12 && db.readingPosition(path).zoom == 1.5,
+          "the reader position is kept");
+
     // ── A file deleted from disk still forgets its identity ──────────────────
     db.deleteFile(path);
     check(db.fileUuid(path).isEmpty(), "a deleted file forgets its identity");

@@ -16,7 +16,8 @@
  *   folders      (id, path)                  – watched roots on this machine
  *   tags         (id, name)                  – local mirror of the tag vocabulary
  *   pdf_files    (id, path, folder_path, file_name, file_size, last_modified,
- *                 last_opened, page_count)   – scan results
+ *                 last_opened, page_count,
+ *                 last_page, zoom)           – scan results, reader position
  *   pdf_tags     (pdf_id, tag_id)            – many-to-many join
  *   settings     (key, value)                – preferences and the saved session
  *   file_hashes  (path, content_hash, …)     – so a file is hashed once, not
@@ -76,6 +77,14 @@ public:
     /// uuid. Clears the registered hash so the next scan re-sends the name.
     bool            renameFilePath(const QString& oldPath, const QString& newPath);
     bool            updateLastOpened(const QString& filePath, const QDateTime& dt);
+
+    struct ReadingPosition
+    {
+        int   page = 0;
+        qreal zoom = 0;   ///< 0 = fit width
+    };
+    ReadingPosition readingPosition(const QString& filePath) const;
+    bool            saveReadingPosition(const QString& filePath, const ReadingPosition& position);
 
     // ── Tag assignments ───────────────────────────────────────────────────────
     bool            setFileTags (int fileId, const QStringList& tags);
