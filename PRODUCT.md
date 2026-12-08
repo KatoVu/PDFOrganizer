@@ -28,7 +28,7 @@ A folder on disk becomes a group. The files stay ordinary PDFs on each member's 
 
 - Tags, notes, highlights and threads are scoped to a group; the same PDF in two groups has two separate discussions.
 - Only the author can edit or delete their own note or highlight.
-- AI (explain a selection, ask the paper, sum a conversation up as a note) runs from the user's own machine, with their Gemini key or a local Ollama model, only when asked. The server is not in the AI path; chat history stays on the user's machine, and only a note the user chooses to leave reaches the group.
+- AI (explain a selection, ask the paper, sum a conversation up as a note) runs from the user's own machine through Gemini's website in a browser signed in to their Google account (Playwright, `webchat/`), only when asked. The server is not in the AI path; chat history stays on the user's machine, and only a note the user chooses to leave reaches the group.
 - Paper metadata comes from OpenAlex, falling back to Semantic Scholar. Citations export as BibTeX or RIS. There is no Zotero sync.
 - Collaboration is synced, not live: who is viewing a paper is shown, but there are no live cursors.
 

@@ -1,5 +1,11 @@
 <RCC>
     <qresource prefix="/">
         <file alias="icons/app.png">../assets/icon.png</file>
+        <file alias="webchat/__init__.py">../webchat/__init__.py</file>
+        <file alias="webchat/bridge.py">../webchat/bridge.py</file>
+        <file alias="webchat/errors.py">../webchat/errors.py</file>
+        <file alias="webchat/paths.py">../webchat/paths.py</file>
+        <file alias="webchat/session.py">../webchat/session.py</file>
+        <file alias="webchat/sites.py">../webchat/sites.py</file>
     </qresource>
 </RCC>

@@ -23,6 +23,7 @@ class AskPanel : public QWidget
 
 public:
     AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db, const QString& fileUuid);
+    ~AskPanel() override;
 
     /// Explain a passage the reader selected, in this panel.
     void explain(const QString& selection, int page, const QList<QPolygonF>& shapes);
@@ -30,7 +31,7 @@ public:
     void askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes);
 
 signals:
-    /// The reader wants to choose a model or add a key.
+    /// The reader wants the AI settings.
     void setupRequested();
 
 protected:
@@ -61,12 +62,14 @@ private:
     void dropNote();
     void scrollToEnd();
     void clearConversation();
+    void signIn();
 
     ReaderPane*      m_pane;
     AnnotationStore* m_store;
     DatabaseManager* m_db;
     QString          m_uuid;
     QString          m_paperText;
+    QString          m_chat;   ///< this conversation's Gemini tab
     QList<AiClient::Turn> m_turns;
     bool             m_busy = false;
     Anchor           m_focus;
@@ -74,6 +77,7 @@ private:
 
     QFrame*         m_setup = nullptr;
     QLabel*         m_setupText = nullptr;
+    QPushButton*    m_signInButton = nullptr;
     QScrollArea*    m_scroll = nullptr;
     QLabel*         m_privacy = nullptr;
     QPushButton*    m_clearButton = nullptr;
