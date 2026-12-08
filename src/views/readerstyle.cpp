@@ -1,5 +1,8 @@
 #include "readerstyle.h"
 
+#include <QAction>
+#include <QLineEdit>
+
 #include <QApplication>
 #include <QIconEngine>
 #include <QPainter>
@@ -238,6 +241,13 @@ private:
 QIcon icon(Icon which)
 {
     return QIcon(new StrokeIconEngine(which));
+}
+
+void clearButton(QLineEdit* edit)
+{
+    edit->setClearButtonEnabled(true);
+    if (auto* clear = edit->findChild<QAction*>(QStringLiteral("_q_qlineeditclearaction")))
+        clear->setIcon(icon(Icon::Close));
 }
 
 QColor authorColor(int userId)
@@ -486,8 +496,8 @@ QString styleSheet()
         }
         #threadBody { color: #e6e8ec; font-size: 10pt; background: transparent; border: none; }
         QPlainTextEdit#threadEditor {
-            background: #1e2024;
-            border: 1px solid #3a3d42;
+            background: #2d3035;
+            border: 1px solid #474b52;
             border-radius: 6px;
             padding: 4px;
             color: #e0e3e8;
@@ -515,6 +525,20 @@ QString styleSheet()
         QListView#mentionPopup::item { padding: 4px 8px; border-radius: 4px; }
         QListView#mentionPopup::item:selected { background: #2b4060; color: #e0e3e8; }
         QPlainTextEdit#threadEditor:focus { border-color: #4d8eff; }
+        QWidget#threadPictureStrip { background: transparent; }
+        QToolButton#threadPicture {
+            background: #2a2d33;
+            border: 1px solid #3f434a;
+            border-radius: 6px;
+            color: #8a8d95;
+        }
+        QToolButton#threadPicture:hover { border-color: #5a5e66; }
+        QToolButton#threadPictureRemove {
+            background: rgba(20, 21, 24, 210);
+            border: none;
+            border-radius: 9px;
+        }
+        QToolButton#threadPictureRemove:hover { background: #c0392b; }
         QPushButton#threadAction {
             background: transparent;
             border: none;

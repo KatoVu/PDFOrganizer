@@ -28,6 +28,7 @@ from ..deps import CurrentUser, DbSession, group_file_or_404, group_or_404
 from ..errors import bad_request, conflict, forbidden, not_found
 from ..models import GroupFile, Note, User, notes_rev_seq
 from ..schemas import NoteCreate, NoteOut, NoteResolve, NoteUpdate
+from .images import prune
 from .ws import notify
 
 router = APIRouter(tags=["notes"])
@@ -237,6 +238,7 @@ def update_note(
             },
         )
 
+    old_body = note.body
     if payload.body is not None:
         body = payload.body.strip()
         if not body and (note.parent_id is not None or note.page is None):
@@ -248,6 +250,8 @@ def update_note(
     _bump(note)
     db.commit()
     db.refresh(note)
+    if old_body != note.body:
+        prune(db, note.group_id, [old_body])
     notify(
         background_tasks,
         note.group_id,
@@ -277,6 +281,13 @@ def delete_note(
     # Soft delete keeps the row as a tombstone for clients syncing by rev.
     # Deleting a thread takes its replies with it.
     now = datetime.now(timezone.utc)
+    bodies = list(
+        db.execute(
+            select(Note.body).where(
+                or_(Note.id == note.id, Note.parent_id == note.id), Note.deleted_at.is_(None)
+            )
+        ).scalars()
+    )
     db.execute(
         update(Note)
         .where(
@@ -287,6 +298,7 @@ def delete_note(
         .execution_options(synchronize_session=False)
     )
     db.commit()
+    prune(db, note.group_id, bodies)
     notify(
         background_tasks,
         note.group_id,

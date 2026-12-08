@@ -61,26 +61,24 @@ QString ImageStore::add(const QString& file, QString* error)
     return name;
 }
 
-QString ImageStore::sentMark(int groupId, const QString& name)
-{
-    return dir() + QStringLiteral("/sent/%1/").arg(groupId) + name;
-}
-
 void ImageStore::upload(ApiClient* api, int groupId, const QStringList& names, std::function<void()> done,
                         std::function<void(const ApiError&)> failed)
 {
-    for (const QString& name : names) {
-        // A picture not kept here came from the server already.
-        if (QFile::exists(sentMark(groupId, name)) || !QFile::exists(path(name)))
-            continue;
-        api->uploadImage(groupId, path(name), [this, api, groupId, names, name, done, failed] {
-            QDir().mkpath(QFileInfo(sentMark(groupId, name)).absolutePath());
-            QFile(sentMark(groupId, name)).open(QIODevice::WriteOnly);
-            upload(api, groupId, names, done, failed);
-        }, failed);
+    // Sent every time: the server drops a picture once no comment uses it, and an undone
+    // delete brings the comment back. It answers at once for one it already has.
+    if (names.isEmpty()) {
+        done();
         return;
     }
-    done();
+    const QString name = names.first();
+    const QStringList rest = names.mid(1);
+    if (!QFile::exists(path(name))) {
+        upload(api, groupId, rest, done, failed);
+        return;
+    }
+    api->uploadImage(groupId, path(name), [this, api, groupId, rest, done, failed] {
+        upload(api, groupId, rest, done, failed);
+    }, failed);
 }
 
 void ImageStore::fetch(ApiClient* api, int groupId, const QStringList& names)
@@ -90,10 +88,8 @@ void ImageStore::fetch(ApiClient* api, int groupId, const QStringList& names)
             continue;
         m_fetching.insert(name);
         QDir().mkpath(dir());
-        api->downloadImage(groupId, name, path(name), [this, groupId, name] {
+        api->downloadImage(groupId, name, path(name), [this, name] {
             m_fetching.remove(name);
-            QDir().mkpath(QFileInfo(sentMark(groupId, name)).absolutePath());
-            QFile(sentMark(groupId, name)).open(QIODevice::WriteOnly);
             emit ready(name);
         }, [this, name](const ApiError&) { m_fetching.remove(name); });
     }

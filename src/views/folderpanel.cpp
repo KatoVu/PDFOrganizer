@@ -42,6 +42,25 @@ FolderPanel::FolderPanel(FolderTreeModel* folderTreeModel,
     connect(m_tagModel, &QAbstractItemModel::rowsRemoved,  this, &FolderPanel::buildTagChips);
 }
 
+namespace {
+// Drawn when painted, so the icon takes the theme's colour even though the sidebar is built first.
+class Glyph : public QWidget
+{
+public:
+    explicit Glyph(const QIcon& icon) : m_icon(icon) { setFixedSize(16, 16); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        m_icon.paint(&painter, rect());
+    }
+
+private:
+    QIcon m_icon;
+};
+}
+
 QWidget* FolderPanel::addLibraryRow(SearchFilterProxy::Collection collection, int icon, const QString& name)
 {
     auto* row = new QPushButton;
@@ -51,12 +70,11 @@ QWidget* FolderPanel::addLibraryRow(SearchFilterProxy::Collection collection, in
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(10, 0, 10, 0);
     layout->setSpacing(8);
-    auto* glyph = new QLabel;
-    glyph->setPixmap(ReaderStyle::icon(static_cast<ReaderStyle::Icon>(icon)).pixmap(16, 16));
+    auto* glyph = new Glyph(ReaderStyle::icon(static_cast<ReaderStyle::Icon>(icon)));
     auto* label = new QLabel(name);
     auto* count = new QLabel;
     count->setObjectName(QStringLiteral("libraryCount"));
-    for (QLabel* part : {glyph, label, count})
+    for (QWidget* part : std::initializer_list<QWidget*>{glyph, label, count})
         part->setAttribute(Qt::WA_TransparentForMouseEvents);
     layout->addWidget(glyph);
     layout->addWidget(label, 1);

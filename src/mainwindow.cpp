@@ -320,7 +320,7 @@ void MainWindow::initToolBar() {
   m_searchEdit->setObjectName(QStringLiteral("librarySearch"));
   m_searchEdit->setPlaceholderText(
       QStringLiteral("Search names, tags and the text of every paper"));
-  m_searchEdit->setClearButtonEnabled(true);
+  ReaderStyle::clearButton(m_searchEdit);
   m_searchEdit->addAction(ReaderStyle::icon(ReaderStyle::Icon::Search),
                           QLineEdit::LeadingPosition);
   m_searchEdit->setMinimumWidth(280);
@@ -4631,6 +4631,8 @@ QWidget *MainWindow::buildDetailPane() {
   m_notesLayout->addStretch();
   notesLayout->addWidget(noteBody);
   m_noteEdit = new QTextEdit(m_notesSection);
+  m_noteEdit->setObjectName(QStringLiteral("summaryEdit"));
+  m_noteEdit->setAcceptRichText(false);
   m_noteEdit->setPlaceholderText(QStringLiteral("Add to the summary…"));
   m_noteEdit->setMaximumHeight(80);
   notesLayout->addWidget(m_noteEdit);
@@ -5018,6 +5020,11 @@ void MainWindow::applyPanelVisibility(bool showFolderPanel,
 }
 
 void MainWindow::applyDarkTheme(bool enabled) {
+  // Placeholders come from the palette, not the style sheet, and the default is too dark here.
+  QPalette palette = qApp->palette();
+  palette.setColor(QPalette::PlaceholderText, enabled ? QColor(0x8a, 0x8d, 0x95)
+                                                      : QApplication::style()->standardPalette().color(QPalette::PlaceholderText));
+  qApp->setPalette(palette);
   if (!enabled) {
     qApp->setStyleSheet(QString{});
     return;
@@ -5067,6 +5074,15 @@ void MainWindow::applyDarkTheme(bool enabled) {
             selection-background-color: #2b4060;
         }
         QLineEdit:focus { border-color: #4d8eff; }
+        QTextEdit#summaryEdit {
+            background: #2d3035;
+            border: 1px solid #474b52;
+            border-radius: 6px;
+            padding: 4px 6px;
+            color: #e0e3e8;
+            selection-background-color: #2b4060;
+        }
+        QTextEdit#summaryEdit:focus { border-color: #4d8eff; }
 
         /* ── Scroll bars ── */
         QScrollBar:vertical {
