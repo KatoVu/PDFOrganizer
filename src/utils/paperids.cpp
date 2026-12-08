@@ -5,7 +5,7 @@
 PaperIds findPaperIds(const QString& text)
 {
     static const QRegularExpression doiPattern(
-        QStringLiteral(R"((?<![\w/])(10\.\d{4,9}/[^\s"<>]+))"));
+        QStringLiteral(R"((?<!\w)(10\.\d{4,9}/[^\s"<>]+))"));
     static const QRegularExpression arxivPattern(
         QStringLiteral(R"((?:arXiv:\s*|arxiv\.org/(?:abs|pdf)/|10\.48550/arXiv\.)(\d{4}\.\d{4,5})(?:v\d+)?)"),
         QRegularExpression::CaseInsensitiveOption);

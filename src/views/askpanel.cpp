@@ -77,8 +77,9 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     root->setSpacing(0);
 
     m_notice = new QLabel(this);
-    m_notice->setObjectName(QStringLiteral("readerEmpty"));
+    m_notice->setObjectName(QStringLiteral("askNotice"));
     m_notice->setWordWrap(true);
+    m_notice->setContentsMargins(12, 12, 12, 4);
     m_notice->hide();
     root->addWidget(m_notice);
 
@@ -145,6 +146,7 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     root->addWidget(m_scroll, 1);
 
     auto* composer = new QFrame(this);
+    m_composer = composer;
     composer->setObjectName(QStringLiteral("askComposer"));
     auto* composerLayout = new QVBoxLayout(composer);
     composerLayout->setContentsMargins(10, 8, 10, 10);
@@ -168,6 +170,7 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     composerLayout->addWidget(m_input);
     composerLayout->addLayout(row);
     root->addWidget(composer);
+    root->addStretch();
 
     connect(m_summaryButton, &QPushButton::clicked, this, &AskPanel::summarize);
     connect(m_clearButton, &QPushButton::clicked, this, &AskPanel::clearConversation);
@@ -220,7 +223,12 @@ void AskPanel::refreshState()
     m_notice->setVisible(!notice.isEmpty());
 
     const bool ready = notice.isEmpty() && !m_busy;
-    m_input->setEnabled(notice.isEmpty());
+    m_composer->setVisible(notice.isEmpty());
+    m_emptyHint->setVisible(notice.isEmpty() && m_turns.isEmpty() && m_conversation->isEmpty());
+    m_clearButton->setVisible(!m_conversation->isEmpty());
+    const bool placeholder = m_summary->property("placeholder").toBool();
+    m_scroll->setVisible(notice.isEmpty() || !placeholder || !m_conversation->isEmpty());
+    m_summary->setVisible(!placeholder || notice.isEmpty());
     m_askButton->setEnabled(ready);
     m_summaryButton->setEnabled(ready);
     m_summaryButton->setVisible(notice.isEmpty());
@@ -282,6 +290,7 @@ void AskPanel::showSummary(const QString& text)
     }
     m_summary->style()->unpolish(m_summary);
     m_summary->style()->polish(m_summary);
+    refreshState();
 }
 
 void AskPanel::summarize()
@@ -441,6 +450,7 @@ void AskPanel::withPaperText(std::function<void(const QString&)> then)
 void AskPanel::addQuestion(const QString& text)
 {
     m_emptyHint->hide();
+    m_clearButton->show();
     auto* bubble = new QLabel(text, m_scroll->widget());
     bubble->setObjectName(QStringLiteral("askQuestion"));
     bubble->setWordWrap(true);
@@ -521,6 +531,7 @@ void AskPanel::clearConversation()
     m_db->clearAiLines(m_uuid, QStringLiteral("chat"));
     m_turns.clear();
     m_emptyHint->show();
+    m_clearButton->hide();
     while (QLayoutItem* item = m_conversation->takeAt(0)) {
         if (QWidget* widget = item->widget()) {
             widget->hide();

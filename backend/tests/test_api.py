@@ -1593,6 +1593,12 @@ def test_papers_the_group_keeps_citing_but_does_not_have(alice, openalex):
     two = listed_paper(alice, group_id, b"two", "10.1000/two")
     listed_paper(alice, group_id, b"classic-free", "10.1000/one")
 
+    empty = alice.post("/groups", json={"name": "Nothing looked up"}).json()["id"]
+    register_file(alice, empty)
+    assert alice.get(f"/groups/{empty}/missing").json() == {
+        "papers": [], "papers_considered": 0, "papers_total": 1
+    }
+
     before = alice.get(f"/groups/{group_id}/missing").json()
     assert before == {"papers": [], "papers_considered": 0, "papers_total": 3}
 

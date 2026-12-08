@@ -324,7 +324,9 @@ QString styleSheet()
             color: #e0e3e8;
         }
         QPushButton#threadPost:hover { background: #34507a; }
-        QPushButton#threadPost:disabled, QPushButton#threadAction:disabled { color: #6a6d75; }
+        QPushButton#threadPost:disabled { background: #2a2d33; border-color: #33363c; color: #6a6d75; }
+        QPushButton#threadAction:disabled { color: #6a6d75; }
+        QLabel#askNotice { color: #a4a7ae; background: transparent; }
         QWidget#askPanel { background: #1e2024; }
         QLabel#askHeading { color: #e0e3e8; font-weight: 600; font-size: 9pt; }
         QLabel#askBody { color: #d4d7dc; background: transparent; }
