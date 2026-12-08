@@ -10,6 +10,11 @@
 #include "models/pdfmodel.h"
 #include "utils/paperids.h"
 #include "utils/searchfilterproxy.h"
+#include "api/aiclient.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "utils/mentions.h"
 #include "utils/shortcuts.h"
 
@@ -301,6 +306,37 @@ int main(int argc, char** argv)
         check(html.contains(QLatin1String("@nobody,")) && !html.contains(QLatin1String("paper:nobody")),
               "an unknown name stays plain text");
         check(html.contains(QLatin1String("a@b &lt;x&gt;")), "an e-mail address is not a mention, and text is escaped");
+    }
+
+    // ── AI requests from this computer ───────────────────────────────────────
+    {
+        const QList<AiClient::Turn> turns{{QStringLiteral("user"), QStringLiteral("Q1")},
+                                          {QStringLiteral("model"), QStringLiteral("A1")},
+                                          {QStringLiteral("user"), QStringLiteral("Q2")}};
+        const QJsonObject gemini = QJsonDocument::fromJson(
+            AiClient::payload(AiClient::Provider::Gemini, QStringLiteral("m"), QStringLiteral("sys"), turns)).object();
+        const QJsonArray contents = gemini.value(QStringLiteral("contents")).toArray();
+        check(contents.size() == 3 && contents[1].toObject().value(QStringLiteral("role")).toString() == QLatin1String("model"),
+              "a Gemini request keeps the turns in order with their roles");
+        check(gemini.value(QStringLiteral("systemInstruction")).toObject().value(QStringLiteral("parts")).toArray()[0]
+                  .toObject().value(QStringLiteral("text")).toString() == QLatin1String("sys"),
+              "the instructions go in Gemini's system field, not in a turn");
+        const QJsonObject ollama = QJsonDocument::fromJson(
+            AiClient::payload(AiClient::Provider::Ollama, QStringLiteral("llama"), QStringLiteral("sys"), turns)).object();
+        const QJsonArray messages = ollama.value(QStringLiteral("messages")).toArray();
+        check(messages.size() == 4 && messages[0].toObject().value(QStringLiteral("role")).toString() == QLatin1String("system")
+                  && messages[2].toObject().value(QStringLiteral("role")).toString() == QLatin1String("assistant")
+                  && !ollama.value(QStringLiteral("stream")).toBool(true),
+              "an Ollama request leads with the instructions and asks for one whole reply");
+        check(AiClient::answerFrom(AiClient::Provider::Gemini,
+                                   R"({"candidates":[{"content":{"parts":[{"text":"plan","thought":true},{"text":" Answer "}]}}]})")
+                  == QLatin1String("Answer"),
+              "Gemini's thinking is left out of the answer");
+        check(AiClient::answerFrom(AiClient::Provider::Gemini, R"({"candidates":[]})").isEmpty(),
+              "a Gemini reply without candidates has no answer");
+        check(AiClient::answerFrom(AiClient::Provider::Ollama, R"({"message":{"role":"assistant","content":"Hi"}})")
+                  == QLatin1String("Hi"),
+              "an Ollama reply's message is the answer");
     }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;

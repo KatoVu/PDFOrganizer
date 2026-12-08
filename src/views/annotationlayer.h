@@ -1,6 +1,7 @@
 #pragma once
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <functional>
 #include <optional>
 
@@ -59,6 +60,8 @@ private:
     QString          m_uuid;
     ThreadPanel*     m_panel;
     QWidget*         m_avatars;
+    QPointer<QWidget> m_viewport;
+    QPointer<QWidget> m_host;
     QFrame*          m_card = nullptr;
     QLabel*          m_cardTitle = nullptr;
     QWidget*         m_cardHeader = nullptr;

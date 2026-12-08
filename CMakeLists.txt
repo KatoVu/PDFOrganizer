@@ -65,6 +65,7 @@ set(SOURCES
     src/utils/updater.cpp
     src/utils/shortcuts.cpp
     src/utils/mentions.cpp
+    src/api/aiclient.cpp
 
     resources/resources.qrc
 )
@@ -110,6 +111,7 @@ set(HEADERS
     src/utils/updater.h
     src/utils/shortcuts.h
     src/utils/mentions.h
+    src/api/aiclient.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────
@@ -245,11 +247,13 @@ if(BUILD_DB_TEST)
         src/utils/searchfilterproxy.h
         src/utils/mentions.cpp
         src/utils/mentions.h
+        src/api/aiclient.cpp
+        src/api/aiclient.h
         src/utils/shortcuts.cpp
         src/utils/shortcuts.h
     )
     target_include_directories(database_test PRIVATE src)
-    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql)
+    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network)
 endif()
 
 # ── Updater test ──────────────────────────────────────────────────────────────

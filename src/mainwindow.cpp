@@ -1178,7 +1178,10 @@ void MainWindow::ensureReader() {
       }
       return group.isEmpty() ? library : group;
     });
-    new AskPanel(pane, m_store, m_api, m_db, uuid);
+    auto *ask = new AskPanel(pane, m_store, m_db, uuid);
+    connect(ask, &AskPanel::setupRequested, this, [this, pane] {
+      openSettingsAt(int(SettingsDialog::Page::Ai), pane->window());
+    });
     new PaperPanel(pane, m_store, m_api, m_db, uuid);
     new GraphPanel(pane, m_store, m_api, m_db, uuid);
   });
@@ -4320,7 +4323,12 @@ void MainWindow::openTagManager() {
 }
 
 void MainWindow::openSettings() {
-  SettingsDialog dlg(m_db, this);
+  openSettingsAt(int(SettingsDialog::Page::General), this);
+}
+
+void MainWindow::openSettingsAt(int page, QWidget *over) {
+  SettingsDialog dlg(m_db, over ? over : this);
+  dlg.showPage(SettingsDialog::Page(page));
   connect(&dlg, &SettingsDialog::darkModeChanged, this,
           &MainWindow::applyDarkTheme);
   connect(&dlg, &SettingsDialog::panelsChanged, this,

@@ -181,6 +181,8 @@ private slots:
     // ── Misc ──────────────────────────────────────────────────────────────────
     void openTagManager();
     void openSettings();
+    /// Settings on @p page, over @p over (or this window).
+    void openSettingsAt(int page, QWidget *over);
     /// Asks GitHub for a newer release. A manual check also reports
     /// "up to date" and errors; the startup check stays quiet unless there is one.
     void checkForUpdates(bool manual);
