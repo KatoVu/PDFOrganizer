@@ -24,8 +24,14 @@ ReaderWindow::ReaderWindow(DatabaseManager* db, QWidget* parent)
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &ReaderWindow::closeTab);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         updateTitle();
-        emit currentPaneChanged(static_cast<ReaderPane*>(m_tabs->currentWidget()));
+        auto* pane = static_cast<ReaderPane*>(m_tabs->currentWidget());
+        applyFocusMode(pane && pane->focusMode());
+        emit currentPaneChanged(pane);
     });
+
+    auto* fullScreen = new QShortcut(QKeySequence::FullScreen, this);
+    connect(fullScreen, &QShortcut::activated, this,
+            [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
 
     auto* closeShortcut = new QShortcut(QKeySequence::Close, this);
     connect(closeShortcut, &QShortcut::activated, this, [this] { closeTab(m_tabs->currentIndex()); });
@@ -55,6 +61,10 @@ ReaderPane* ReaderWindow::open(const QString& filePath)
     auto* pane = new ReaderPane(filePath, m_db, m_tabs);
     const int index = m_tabs->addTab(pane, pane->title());
     m_tabs->setTabToolTip(index, filePath);
+    connect(pane, &ReaderPane::focusModeChanged, this, [this, pane](bool on) {
+        if (m_tabs->currentWidget() == pane)
+            applyFocusMode(on);
+    });
     m_tabs->setCurrentIndex(index);
     emit paneOpened(pane);
     updateTitle();
@@ -79,6 +89,19 @@ void ReaderWindow::closeTab(int index)
     delete pane;
     if (m_tabs->count() == 0)
         close();
+}
+
+void ReaderWindow::applyFocusMode(bool on)
+{
+    m_tabs->setTabBarAutoHide(!on);
+    m_tabs->tabBar()->setVisible(!on && m_tabs->count() > 1);
+    if (on && !isFullScreen()) {
+        m_focusFullScreen = true;
+        setWindowState(windowState() | Qt::WindowFullScreen);
+    } else if (!on && m_focusFullScreen) {
+        m_focusFullScreen = false;
+        setWindowState(windowState() & ~Qt::WindowFullScreen);
+    }
 }
 
 void ReaderWindow::updateTitle()

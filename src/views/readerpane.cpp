@@ -132,8 +132,14 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
     buildSearch(m_center);
     installShortcuts();
 
+    auto* positionSaver = new QTimer(this);
+    positionSaver->setSingleShot(true);
+    positionSaver->setInterval(1500);
+    connect(positionSaver, &QTimer::timeout, this, &ReaderPane::savePosition);
     connect(m_view, &PageView::currentPageChanged, this, &ReaderPane::updatePageLabel);
     connect(m_view, &PageView::zoomChanged, this, &ReaderPane::updateZoomLabel);
+    connect(m_view, &PageView::currentPageChanged, positionSaver, qOverload<>(&QTimer::start));
+    connect(m_view, &PageView::zoomChanged, positionSaver, qOverload<>(&QTimer::start));
     connect(m_view, &PageView::pointerMoved, this, &ReaderPane::bumpPill);
     connect(m_view, &PageView::selectionFinished, this, &ReaderPane::showPopover);
     connect(m_view, &PageView::selectionCleared, m_popover, &QWidget::hide);
@@ -152,6 +158,12 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
 }
 
 ReaderPane::~ReaderPane()
+{
+    savePosition();
+    m_view->setDocument(nullptr);
+}
+
+void ReaderPane::savePosition()
 {
     if (isLoaded() && !m_restorePending) {
         m_db->saveReadingPosition(m_filePath,
@@ -263,7 +275,13 @@ QWidget* ReaderPane::buildStrip()
     menu->addAction(tr("Open in system viewer"), this, [this] { PdfOpener::open(m_filePath); });
     menu->addAction(tr("Show in folder"), this, [this] { PdfOpener::reveal(m_filePath); });
     menu->addSeparator();
-    menu->addAction(tr("Focus mode (F)"), this, [this] { setFocusMode(!m_focusMode); });
+    menu->addAction(tr("Focus mode"), QKeySequence(Qt::Key_F), this, [this] { setFocusMode(!m_focusMode); });
+    menu->addAction(tr("Full screen"), QKeySequence::FullScreen, this, [this] {
+        window()->setWindowState(window()->windowState() ^ Qt::WindowFullScreen);
+    });
+    // The keys are listed for discovery; the pane's own shortcuts handle them.
+    for (QAction* action : menu->actions())
+        action->setShortcutContext(Qt::WidgetShortcut);
     more->setMenu(menu);
     layout->addWidget(more);
 
@@ -637,6 +655,8 @@ void ReaderPane::installShortcuts()
             setTool(PageView::Tool::Select);
         else if (m_focusMode)
             setFocusMode(false);
+        else if (window()->isFullScreen())
+            window()->setWindowState(window()->windowState() & ~Qt::WindowFullScreen);
     });
 }
 
@@ -663,6 +683,7 @@ void ReaderPane::setFocusMode(bool on)
     m_leftToggle->setChecked(m_leftDrawer->isVisible());
     m_rightToggle->setChecked(m_rightDrawer->isVisible());
     m_view->setFocus();
+    emit focusModeChanged(on);
 }
 
 void ReaderPane::toggleLeftDrawer()
