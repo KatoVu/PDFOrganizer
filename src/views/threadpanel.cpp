@@ -5,6 +5,7 @@
 #include "views/readerstyle.h"
 #include "views/wraptext.h"
 
+#include <QSet>
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QCompleter>
@@ -227,20 +228,12 @@ ThreadPanel::ThreadPanel(AnnotationStore* store, Mode mode, QWidget* parent)
     m_resolvedToggle->setText(tr("Resolved"));
     m_resolvedToggle->setCheckable(true);
     m_resolvedToggle->setToolTip(tr("Show resolved threads"));
-    auto* addNote = new QToolButton(m_bar);
-    addNote->setObjectName(QStringLiteral("threadToggle"));
-    addNote->setText(tr("New note"));
-    addNote->setIcon(ReaderStyle::icon(ReaderStyle::Icon::Add));
-    addNote->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    addNote->setToolTip(tr("A note on the whole paper rather than on one passage"));
     filters->addWidget(m_filter);
     filters->addWidget(m_resolvedToggle);
     filters->addStretch();
-    filters->addWidget(addNote);
     barLayout->addLayout(filters);
     root->addWidget(m_bar);
     m_bar->setVisible(mode == Mode::List);
-    connect(addNote, &QToolButton::clicked, this, [this] { openComposer({}); });
 
     m_composer = new QFrame(this);
     m_composer->setObjectName(QStringLiteral("threadComposer"));
@@ -329,7 +322,17 @@ void ThreadPanel::refreshPapers()
 
 void ThreadPanel::setRows(const QList<Annotation>& rows)
 {
-    m_rows = rows;
+    // Notes on the paper as a whole are its summary, shown under Paper details and in the library.
+    QSet<QString> summary;
+    for (const Annotation& a : rows) {
+        if (!a.isReply() && !a.isAnchored())
+            summary.insert(a.clientId);
+    }
+    m_rows.clear();
+    for (const Annotation& a : rows) {
+        if (!summary.contains(a.clientId) && !summary.contains(a.parentClientId))
+            m_rows << a;
+    }
     if (!m_focused.isEmpty()
         && std::none_of(m_rows.cbegin(), m_rows.cend(), [this](const Annotation& a) { return a.clientId == m_focused; })) {
         m_focused.clear();
@@ -531,8 +534,9 @@ void ThreadPanel::rebuild()
         else if (anyThread)
             text = tr("No threads match these filters.");
         else
-            text = tr("No comments yet.\n\nSelect text and press C to start a discussion on it, "
-                      "or use New note for the whole paper.");
+            text = tr("No comments yet.\n\nSelect text and press C to start a discussion on it, or pin a "
+                      "note anywhere with N. What the paper as a whole is about goes in its summary, under "
+                      "Paper details.");
         auto* empty = new QLabel(text, m_list);
         empty->setObjectName(QStringLiteral("readerEmpty"));
         empty->setWordWrap(true);

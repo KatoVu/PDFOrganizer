@@ -5,6 +5,7 @@
 #include "database/databasemanager.h"
 #include "utils/paperids.h"
 #include "views/readerpane.h"
+#include "views/wraptext.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -113,6 +114,27 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     layout->addLayout(actions);
     layout->addWidget(m_notice);
     layout->addSpacing(8);
+
+    auto* summaryHeading = new QLabel(tr("Summary"), content);
+    summaryHeading->setObjectName(QStringLiteral("askHeading"));
+    layout->addWidget(summaryHeading);
+    m_summaryEmpty = textLabel(QStringLiteral("threadMeta"), content);
+    m_summaryEmpty->setText(tr("For anyone who has not read the paper: what it found, its caveats, how it differs "
+                               "from papers like it. The group sees it in the library too."));
+    layout->addWidget(m_summaryEmpty);
+    m_summary = new QVBoxLayout;
+    m_summary->setSpacing(8);
+    layout->addLayout(m_summary);
+    m_summaryEdit = new QPlainTextEdit(content);
+    m_summaryEdit->setObjectName(QStringLiteral("threadEditor"));
+    m_summaryEdit->setPlaceholderText(tr("Add to the summary… Markdown and $math$ work"));
+    m_summaryEdit->setFixedHeight(64);
+    layout->addWidget(m_summaryEdit);
+    m_summaryAdd = new QPushButton(tr("Add"), content);
+    m_summaryAdd->setObjectName(QStringLiteral("threadPost"));
+    m_summaryAdd->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(m_summaryAdd, 0, Qt::AlignRight);
+    layout->addSpacing(8);
     layout->addWidget(m_abstractHeading);
     layout->addWidget(m_abstract);
     layout->addSpacing(8);
@@ -128,6 +150,12 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     connect(m_copyBibTeX, &QPushButton::clicked, this, [this] { copyBibTeX(m_copyBibTeX); });
     connect(m_edit, &QPushButton::clicked, this, &PaperPanel::editDetails);
     connect(m_lookUp, &QPushButton::clicked, this, &PaperPanel::lookUp);
+    connect(m_summaryAdd, &QPushButton::clicked, this, &PaperPanel::addToSummary);
+    connect(m_store, &AnnotationStore::changed, this, [this](const QString& uuid) {
+        if (uuid == m_uuid)
+            refreshSummary();
+    });
+    refreshSummary();
     connect(api, &ApiClient::authenticatedChanged, this, [this] {
         if (m_loaded)
             load();
@@ -146,6 +174,52 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     pane->addPopoverAction(ReaderPane::CiteSlot, tr("Cite"), [this] { cite(); });
     buildCiteCard();
     refreshState();
+}
+
+void PaperPanel::refreshSummary()
+{
+    while (QLayoutItem* item = m_summary->takeAt(0)) {
+        if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    int shown = 0;
+    for (const Annotation& a : m_store->forFile(m_uuid)) {
+        if (a.isReply() || a.isAnchored() || a.body.isEmpty())
+            continue;
+        auto* entry = new QWidget(m_summaryEdit->parentWidget());
+        auto* layout = new QVBoxLayout(entry);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        auto* body = new WrapText(entry);
+        body->setObjectName(QStringLiteral("askBody"));
+        body->setRichText(a.body, {}, !a.ai);
+        layout->addWidget(body);
+        QString by = a.authorName.isEmpty() ? tr("You") : a.authorName;
+        if (a.ai)
+            by += tr(" · written by AI");
+        QLabel* meta = textLabel(QStringLiteral("threadMeta"), entry);
+        meta->setText(by);
+        layout->addWidget(meta);
+        m_summary->addWidget(entry);
+        ++shown;
+    }
+    m_summaryEmpty->setVisible(shown == 0);
+}
+
+void PaperPanel::addToSummary()
+{
+    const QString body = m_summaryEdit->toPlainText().trimmed();
+    if (body.isEmpty())
+        return;
+    Annotation note;
+    note.fileUuid = m_uuid;
+    note.body = body.left(19'000);
+    if (m_store->create(note).isEmpty())
+        return;
+    m_summaryEdit->clear();
 }
 
 void PaperPanel::buildCiteCard()

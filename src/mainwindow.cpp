@@ -3005,7 +3005,7 @@ void MainWindow::onAddNote() {
   if (!m_api->isAuthenticated() || !m_store->targetFor(uuid).isValid()) {
     m_pdfModel->setPendingMeta(m_selectedFilePath, true);
     showActivity(
-        QStringLiteral("Note saved on this machine — it goes up with this file"),
+        QStringLiteral("Summary saved on this machine — it goes up with this file"),
         6000);
   }
 }
@@ -3043,10 +3043,10 @@ void MainWindow::drawNotes() {
                            : m_db->fileUuid(m_selectedFilePath);
   int shown = 0;
   if (!uuid.isEmpty()) {
-    // Comments only: bare highlights and drawings live on the page.
+    // The paper's summary only: comments on passages stay in the reader.
     const QList<Annotation> rows = m_store->forFile(uuid);
     for (const Annotation &note : rows) {
-      if (note.isReply() || note.body.isEmpty())
+      if (note.isReply() || note.isAnchored() || note.body.isEmpty())
         continue;
       const auto replies = std::count_if(
           rows.cbegin(), rows.cend(), [&note](const Annotation &a) {
@@ -3058,8 +3058,10 @@ void MainWindow::drawNotes() {
   }
   if (shown == 0) {
     auto *empty = new QLabel(
-        QStringLiteral("No notes yet. Comments written in the reader show up "
-                       "here too."),
+        QStringLiteral("No summary yet. Note what someone who has not read "
+                       "the paper should know: what it found, its caveats, how "
+                       "it differs from papers like it. Comments on passages "
+                       "stay in the reader."),
         m_notesSection);
     empty->setObjectName(QStringLiteral("detailMeta"));
     empty->setWordWrap(true);
@@ -4615,10 +4617,11 @@ QWidget *MainWindow::buildDetailPane() {
   inviteLayout->addWidget(m_inviteBtn);
   groupLayout->addWidget(m_inviteRow);
 
-  // ── Notes ─────────────────────────────────────────────────────────────────
-  // What the group has said about the paper first, then a place to add to it.
-  m_notesSection = new DetailSection(QStringLiteral("notes"),
-                                     QStringLiteral("Notes"), pane);
+  // ── Summary ───────────────────────────────────────────────────────────────
+  // What someone who has not read the paper should know. Comments on passages
+  // stay in the reader.
+  m_notesSection = new DetailSection(QStringLiteral("summary"),
+                                     QStringLiteral("Summary"), pane);
   m_notesBlock = m_notesSection;
   QVBoxLayout *notesLayout = m_notesSection->body();
   auto *noteBody = new QWidget(m_notesSection);
@@ -4628,13 +4631,13 @@ QWidget *MainWindow::buildDetailPane() {
   m_notesLayout->addStretch();
   notesLayout->addWidget(noteBody);
   m_noteEdit = new QTextEdit(m_notesSection);
-  m_noteEdit->setPlaceholderText(QStringLiteral("Add a note…"));
+  m_noteEdit->setPlaceholderText(QStringLiteral("Add to the summary…"));
   m_noteEdit->setMaximumHeight(80);
   notesLayout->addWidget(m_noteEdit);
-  m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), m_notesSection);
+  m_addNoteBtn = new QPushButton(QStringLiteral("Add"), m_notesSection);
   notesLayout->addWidget(m_addNoteBtn, 0, Qt::AlignRight);
-  root->addWidget(m_notesSection);
   root->addWidget(groupSection);
+  root->addWidget(m_notesSection);
   root->addStretch();
 
   connect(m_renameGroupAction, &QAction::triggered, this,
@@ -4791,10 +4794,10 @@ void MainWindow::refreshDetailPane() {
   m_addNoteBtn->setEnabled(canWriteNotes);
   if (shared) {
     m_noteEdit->setPlaceholderText(
-        QStringLiteral("Add a note visible to '%1'…").arg(activeGroup().name));
+        QStringLiteral("Add to the summary for '%1'…").arg(activeGroup().name));
   } else {
     m_noteEdit->setPlaceholderText(
-        QStringLiteral("Add a note; it is shared once the file syncs…"));
+        QStringLiteral("Add to the summary; it is shared once the file syncs…"));
   }
 
   refreshNotes();

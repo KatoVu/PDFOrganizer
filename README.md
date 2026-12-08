@@ -83,8 +83,11 @@
 - The library has three panes, like a reference manager. The sidebar holds All
   papers, Recently opened and Unread, your folders and your tags. The list sorts
   by any column and lets you pick its columns, and there is a grid of page
-  covers. The details pane shows the selected paper in folding sections: Info,
-  Tags, Group and Notes.
+  covers. The details pane shows the selected paper: its tags, a Sync card,
+  Info, the group and its members, and the paper's summary. The summary is for
+  people who have not read the paper (what it found, its caveats, how it differs
+  from papers like it) and also shows under Paper details in the reader;
+  comments on passages stay in the reader.
 - Live search across file names, tags and the text of every paper.
 - Uploads run in the background with a progress bar. Tags and notes written
   while offline are queued and sent with the next sync.
