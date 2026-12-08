@@ -6,6 +6,7 @@
 class AnnotationStore;
 class ApiClient;
 class DatabaseManager;
+class QFrame;
 class QLabel;
 class QPushButton;
 class ReaderPane;
@@ -27,6 +28,7 @@ public:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void load();
@@ -35,8 +37,10 @@ private:
     void notFound();
     void refreshState();
     void editDetails();
-    void copyBibTeX();
+    void copyBibTeX(QPushButton* copied);
     void cite();
+    void buildCiteCard();
+    void closeCite();
     void flash(QPushButton* button, const QString& text);
 
     ReaderPane*      m_pane;
@@ -61,4 +65,9 @@ private:
     QPushButton* m_copyBibTeX = nullptr;
     QPushButton* m_edit = nullptr;
     QPushButton* m_lookUp = nullptr;
+    QFrame*      m_cite = nullptr;
+    QLabel*      m_citeText = nullptr;
+    QLabel*      m_citeHint = nullptr;
+    QPushButton* m_citeDetails = nullptr;
+    QPushButton* m_citeBibTeX = nullptr;
 };

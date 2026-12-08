@@ -7,6 +7,7 @@
 class DatabaseManager;
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
@@ -25,7 +26,7 @@ class SettingsDialog : public QDialog
     Q_OBJECT
 
 public:
-    enum class Page { General, Shortcuts };
+    enum class Page { General, Shortcuts, Ai };
 
     explicit SettingsDialog(DatabaseManager* db, QWidget* parent = nullptr);
     void showPage(Page page);
@@ -46,6 +47,8 @@ private:
     void buildUi();
     void loadSettings();
     QWidget* buildShortcutsPage();
+    QWidget* buildAiPage();
+    void showAiProvider();
     void setShortcut(const QString& id, const QKeySequence& key);
     void refreshShortcutTree();
 
@@ -64,4 +67,11 @@ private:
     QLabel*     m_shortcutLabel = nullptr;
     QLabel*     m_shortcutNotice = nullptr;
     QHash<QString, QKeySequence> m_keys;
+    QFormLayout* m_aiForm = nullptr;
+    QComboBox*  m_aiProvider = nullptr;
+    QLineEdit*  m_aiKey = nullptr;
+    QLabel*     m_aiKeyLink = nullptr;
+    QLineEdit*  m_aiModel = nullptr;
+    QLineEdit*  m_ollamaUrl = nullptr;
+    QLabel*     m_aiNote = nullptr;
 };

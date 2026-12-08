@@ -14,7 +14,11 @@
 #include <QTabWidget>
 #include <QTreeWidget>
 
+#include "api/aiclient.h"
 #include "utils/shortcuts.h"
+
+#include <QAction>
+#include <QSettings>
 
 SettingsDialog::SettingsDialog(DatabaseManager* db, QWidget* parent)
     : QDialog(parent), m_db(db)
@@ -83,12 +87,88 @@ void SettingsDialog::buildUi()
     root->addStretch();
     m_pages->addTab(general, QStringLiteral("General"));
     m_pages->addTab(buildShortcutsPage(), QStringLiteral("Shortcuts"));
+    m_pages->addTab(buildAiPage(), QStringLiteral("AI"));
 
     auto* buttons = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     outer->addWidget(buttons);
+}
+
+QWidget* SettingsDialog::buildAiPage()
+{
+    auto* page = new QWidget(m_pages);
+    auto* layout = new QVBoxLayout(page);
+    auto* intro = new QLabel(QStringLiteral(
+        "Ask AI, Explain and the notes it writes run from this computer. Choose what "
+        "answers: Gemini with your own API key, or a model on this machine through Ollama."), page);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    m_aiForm = new QFormLayout;
+    m_aiProvider = new QComboBox(page);
+    m_aiProvider->addItem(QStringLiteral("Gemini, with your API key"), int(AiClient::Provider::Gemini));
+    m_aiProvider->addItem(QStringLiteral("Ollama, on this computer"), int(AiClient::Provider::Ollama));
+    m_aiForm->addRow(QStringLiteral("Answer with:"), m_aiProvider);
+
+    m_aiKey = new QLineEdit(page);
+    m_aiKey->setEchoMode(QLineEdit::Password);
+    QAction* reveal = m_aiKey->addAction(QIcon(), QLineEdit::TrailingPosition);
+    reveal->setText(QStringLiteral("Show"));
+    reveal->setToolTip(QStringLiteral("Show or hide the key"));
+    reveal->setCheckable(true);
+    connect(reveal, &QAction::toggled, m_aiKey, [this](bool shown) {
+        m_aiKey->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+    });
+    m_aiForm->addRow(QStringLiteral("API key:"), m_aiKey);
+    m_aiKeyLink = new QLabel(QStringLiteral(
+        "<a href=\"https://aistudio.google.com/apikey\" style=\"color:#8ab4ff;\">Get a key from Google AI Studio</a>"), page);
+    m_aiKeyLink->setOpenExternalLinks(true);
+    m_aiForm->addRow(QString(), m_aiKeyLink);
+
+    m_ollamaUrl = new QLineEdit(page);
+    m_ollamaUrl->setPlaceholderText(QStringLiteral("http://localhost:11434"));
+    m_aiForm->addRow(QStringLiteral("Ollama address:"), m_ollamaUrl);
+
+    m_aiModel = new QLineEdit(page);
+    m_aiForm->addRow(QStringLiteral("Model:"), m_aiModel);
+    layout->addLayout(m_aiForm);
+
+    m_aiNote = new QLabel(page);
+    m_aiNote->setWordWrap(true);
+    m_aiNote->setStyleSheet(QStringLiteral("color: #8a8d95; font-size: 8pt;"));
+    layout->addWidget(m_aiNote);
+    layout->addStretch();
+
+    const QSettings stored;
+    const AiClient::Settings current = AiClient::settings();
+    m_aiProvider->setCurrentIndex(m_aiProvider->findData(int(current.provider)));
+    m_aiKey->setText(stored.value(QStringLiteral("ai/apiKey")).toString());
+    if (!qEnvironmentVariableIsEmpty("PDFORG_GEMINI_API_KEY"))
+        m_aiKey->setPlaceholderText(QStringLiteral("Using PDFORG_GEMINI_API_KEY"));
+    m_aiModel->setText(current.model);
+    m_ollamaUrl->setText(stored.value(QStringLiteral("ai/ollamaUrl")).toString());
+    connect(m_aiProvider, &QComboBox::currentIndexChanged, this, &SettingsDialog::showAiProvider);
+    showAiProvider();
+    return page;
+}
+
+void SettingsDialog::showAiProvider()
+{
+    const auto provider = AiClient::Provider(m_aiProvider->currentData().toInt());
+    const bool gemini = provider == AiClient::Provider::Gemini;
+    m_aiForm->setRowVisible(m_aiKey, gemini);
+    m_aiForm->setRowVisible(m_aiKeyLink, gemini);
+    m_aiForm->setRowVisible(m_ollamaUrl, !gemini);
+    m_aiModel->setPlaceholderText(AiClient::defaultModel(provider));
+    m_aiNote->setText(gemini
+        ? QStringLiteral("Your questions and the paper's text go from this computer straight to Google, "
+                         "under your key and Google's terms. The key is kept unencrypted in this computer's "
+                         "settings. The PDF Organizer server sees neither.")
+        : QStringLiteral("Nothing leaves this computer. Install Ollama and pull a model first, for example "
+                         "\u201collama pull %1\u201d. Long papers need a model with a large context window.")
+              .arg(AiClient::defaultModel(provider)));
 }
 
 void SettingsDialog::showPage(Page page)
@@ -297,6 +377,13 @@ void SettingsDialog::accept()
 
     emit darkModeChanged(dark);
     Shortcuts::apply(m_keys);
+    AiClient::Settings ai;
+    ai.provider = AiClient::Provider(m_aiProvider->currentData().toInt());
+    ai.apiKey = m_aiKey->text();
+    ai.model = m_aiModel->text();
+    ai.ollamaUrl = QUrl(m_ollamaUrl->text().trimmed().isEmpty() ? m_ollamaUrl->placeholderText()
+                                                                : m_ollamaUrl->text().trimmed());
+    AiClient::saveSettings(ai);
 
     // A different server means different accounts, groups and file ids, so the
     // cached remote ids and the saved session must not carry over.

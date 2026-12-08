@@ -524,13 +524,34 @@ QString styleSheet()
         QPushButton#threadPost:hover { background: #34507a; }
         QPushButton#threadPost:disabled { background: #2a2d33; border-color: #33363c; color: #6a6d75; }
         QPushButton#threadAction:disabled { color: #6a6d75; }
-        QLabel#askNotice { color: #a4a7ae; background: transparent; }
-        QWidget#askPanel { background: #1e2024; }
-        QLabel#askHeading { color: #e0e3e8; font-weight: 600; font-size: 9pt; }
-        QLabel#askBody { color: #d4d7dc; background: transparent; }
-        QLabel#askBody[placeholder="true"] { color: #8a8d95; }
+        QWidget#askPanel, QFrame#askSetup { background: #1e2024; }
+        QFrame#askSetup QLabel { background: transparent; }
+        QLabel#askTitle { color: #e0e3e8; font-weight: 600; font-size: 11pt; background: transparent; }
+        QLabel#askBody { color: #e0e3e8; font-size: 10pt; background: transparent; }
         QLabel#askError { color: #ff8a80; font-size: 8pt; background: transparent; }
-        QFrame#askDivider { background: #2d3035; }
+        QLabel#askDone { color: #7fbf8a; font-size: 8pt; background: transparent; }
+        QPushButton#askCta {
+            background: #4d8eff;
+            color: #ffffff;
+            border: none;
+            border-radius: 7px;
+            padding: 8px 14px;
+            font-weight: 600;
+        }
+        QPushButton#askCta:hover { background: #659dff; }
+        QPushButton#askCta:pressed { background: #3f7be6; }
+        QPushButton#askCta:disabled { background: #2b3a55; color: #a9b4c8; }
+        QPushButton#askStarter {
+            background: #24262b;
+            border: 1px solid #2d3035;
+            border-radius: 8px;
+            padding: 8px 10px;
+            text-align: left;
+            color: #d4d7dc;
+        }
+        QPushButton#askStarter:hover { background: #272a30; border-color: #3d5f8f; color: #e0e3e8; }
+        QFrame#askNote { background: #24262b; border: 1px solid #3d5f8f; border-radius: 8px; }
+        QFrame#askNote QLabel { background: transparent; }
         QFrame#askComposer { background: #1e2024; border-top: 1px solid #2d3035; }
         QFrame#askComposer QLabel { background: transparent; }
         QLabel#askQuestion {
@@ -540,11 +561,7 @@ QString styleSheet()
             padding: 7px 10px;
             margin-left: 28px;
         }
-        QFrame#askAnswer {
-            background: #24262b;
-            border: 1px solid #2d3035;
-            border-radius: 8px;
-        }
+        QFrame#askAnswer { background: transparent; border: none; }
         QFrame#askAnswer QLabel { background: transparent; }
         QLabel#paperTitle { color: #e0e3e8; font-size: 12pt; font-weight: 600; background: transparent; }
         QLabel#paperLinks { color: #8a8d95; background: transparent; }
@@ -588,14 +605,8 @@ QString styleSheet()
             border: 1px solid #3a3d42;
             border-radius: 10px;
         }
-        QFrame#askFocus {
-            background: #24262b;
-            border-left: 3px solid #4d8eff;
-            border-radius: 4px;
-        }
-        QLabel#askFocusQuote { color: #b0b3b8; font-size: 8pt; background: transparent; }
-        QFrame#askOffer { background: #1f2a3a; border-radius: 6px; }
-        QLabel#askOfferText { color: #c4c7cc; font-size: 8pt; background: transparent; }
+        QFrame#askFocus { background: #1f2a3a; border-radius: 6px; }
+        QLabel#askFocusQuote { color: #c4c7cc; font-size: 8pt; background: transparent; }
         QLabel#threadAiBadge {
             color: #b9a4ff;
             border: 1px solid #4a3f73;

@@ -373,8 +373,10 @@ void AnnotationLayer::buildCard()
     connect(m_cardPanel, &ThreadPanel::contentChanged, this, &AnnotationLayer::placeCard);
 
     PageView* view = m_pane->view();
-    view->viewport()->installEventFilter(this);
-    m_pane->overlayHost()->installEventFilter(this);
+    m_viewport = view->viewport();
+    m_host = m_pane->overlayHost();
+    m_viewport->installEventFilter(this);
+    m_host->installEventFilter(this);
     for (QScrollBar* bar : {view->verticalScrollBar(), view->horizontalScrollBar()}) {
         connect(bar, &QScrollBar::valueChanged, this, &AnnotationLayer::placeCard);
         connect(bar, &QScrollBar::rangeChanged, this, &AnnotationLayer::placeCard);
@@ -453,11 +455,11 @@ void AnnotationLayer::placeCard()
 
 bool AnnotationLayer::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_pane->overlayHost() && event->type() == QEvent::Resize)
+    // Events also arrive while the pane is being torn down, so nothing here reaches through it.
+    if (event->type() == QEvent::Resize && watched == m_host)
         QTimer::singleShot(0, this, &AnnotationLayer::placeCard);
     // A click elsewhere on the page puts the card away, unless a new comment is being written in it.
-    if (watched == m_pane->view()->viewport() && event->type() == QEvent::MouseButtonPress && m_cardOpen
-        && !m_cardPanel->composing())
+    if (event->type() == QEvent::MouseButtonPress && watched == m_viewport && m_cardOpen && !m_cardPanel->composing())
         closeCard();
     return QObject::eventFilter(watched, event);
 }

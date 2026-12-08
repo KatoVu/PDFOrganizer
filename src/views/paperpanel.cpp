@@ -20,8 +20,10 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QMouseEvent>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -123,7 +125,7 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
         QApplication::clipboard()->setText(reference());
         flash(m_copyReference, tr("Copied"));
     });
-    connect(m_copyBibTeX, &QPushButton::clicked, this, &PaperPanel::copyBibTeX);
+    connect(m_copyBibTeX, &QPushButton::clicked, this, [this] { copyBibTeX(m_copyBibTeX); });
     connect(m_edit, &QPushButton::clicked, this, &PaperPanel::editDetails);
     connect(m_lookUp, &QPushButton::clicked, this, &PaperPanel::lookUp);
     connect(api, &ApiClient::authenticatedChanged, this, [this] {
@@ -142,7 +144,80 @@ PaperPanel::PaperPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api,
     pane->addSurface(this, ReaderPane::SurfaceKind::Popover, ReaderStyle::Icon::Info, tr("Paper details"),
                      QStringLiteral("reader.paper"));
     pane->addPopoverAction(ReaderPane::CiteSlot, tr("Cite"), [this] { cite(); });
+    buildCiteCard();
     refreshState();
+}
+
+void PaperPanel::buildCiteCard()
+{
+    m_cite = new QFrame(m_pane->overlayHost());
+    m_cite->setObjectName(QStringLiteral("threadPopup"));
+    m_cite->hide();
+    auto* layout = new QVBoxLayout(m_cite);
+    layout->setContentsMargins(14, 8, 8, 12);
+    layout->setSpacing(8);
+    auto* head = new QHBoxLayout;
+    auto* title = new QLabel(tr("Citation copied"), m_cite);
+    title->setObjectName(QStringLiteral("threadPopupTitle"));
+    head->addWidget(title, 1);
+    auto* close = new QPushButton(QStringLiteral("×"), m_cite);
+    close->setObjectName(QStringLiteral("threadAction"));
+    close->setCursor(Qt::PointingHandCursor);
+    close->setToolTip(tr("Close"));
+    head->addWidget(close);
+    layout->addLayout(head);
+    m_citeText = textLabel(QStringLiteral("threadQuote"), m_cite);
+    m_citeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_citeText);
+
+    auto* hintLayout = new QHBoxLayout;
+    m_citeHint = textLabel(QStringLiteral("threadPending"), m_cite);
+    m_citeHint->setText(tr("This paper's authors and year are not known yet, so it is cited by its title."));
+    m_citeDetails = actionButton(tr("Add details"), m_cite);
+    hintLayout->addWidget(m_citeHint, 1);
+    hintLayout->addWidget(m_citeDetails, 0, Qt::AlignVCenter);
+    layout->addLayout(hintLayout);
+
+    auto* actions = new QHBoxLayout;
+    actions->setSpacing(2);
+    auto* reference = actionButton(tr("Copy reference"), m_cite);
+    reference->setToolTip(tr("Authors (year). Title. Venue. DOI, for a reference list"));
+    m_citeBibTeX = actionButton(tr("Copy BibTeX"), m_cite);
+    actions->addWidget(reference);
+    actions->addWidget(m_citeBibTeX);
+    actions->addStretch();
+    layout->addLayout(actions);
+
+    connect(close, &QPushButton::clicked, this, &PaperPanel::closeCite);
+    connect(m_citeDetails, &QPushButton::clicked, this, [this] {
+        closeCite();
+        m_pane->showSurface(this);
+    });
+    connect(reference, &QPushButton::clicked, this, [this, reference] {
+        QApplication::clipboard()->setText(PaperPanel::reference());
+        flash(reference, tr("Copied"));
+    });
+    connect(m_citeBibTeX, &QPushButton::clicked, this, [this] { copyBibTeX(m_citeBibTeX); });
+    m_pane->addEscapeHandler([this] {
+        if (m_cite->isHidden())
+            return false;
+        closeCite();
+        return true;
+    });
+    m_pane->view()->viewport()->installEventFilter(this);
+    connect(m_pane->view()->verticalScrollBar(), &QScrollBar::valueChanged, this, &PaperPanel::closeCite);
+}
+
+void PaperPanel::closeCite()
+{
+    m_cite->hide();
+}
+
+bool PaperPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::MouseButtonPress && watched == m_pane->view()->viewport())
+        closeCite();
+    return QWidget::eventFilter(watched, event);
 }
 
 void PaperPanel::showEvent(QShowEvent* event)
@@ -329,26 +404,49 @@ void PaperPanel::cite()
     PageView* view = m_pane->view();
     const QString quote = view->selectedText().simplified();
     const int page = view->selectionPage();
+    const QRect at = view->shapesRect(page, view->selectionShapes());
     view->clearSelection();
+    if (quote.isEmpty())
+        return;
     QString where = shortCitation();
     if (page >= 0)
         where += QStringLiteral(", p. %1").arg(page + 1);
-    QApplication::clipboard()->setText(QStringLiteral("“%1” (%2)").arg(quote, where));
+    const QString citation = QStringLiteral("“%1” (%2)").arg(quote, where);
+    QApplication::clipboard()->setText(citation);
+
+    m_citeText->setText(citation.size() > 400 ? citation.left(300) + QStringLiteral("… (") + where + QLatin1Char(')')
+                                              : citation);
+    m_citeHint->setVisible(!m_paper.isValid());
+    m_citeDetails->setVisible(!m_paper.isValid());
+    m_citeBibTeX->setVisible(m_store->targetFor(m_uuid).isValid() && m_paper.isValid());
+    QWidget* host = m_pane->overlayHost();
+    const int width = qMin(380, host->width() - 24);
+    m_cite->setFixedWidth(width);
+    m_cite->adjustSize();
+    const QRect anchor(view->viewport()->mapTo(host, at.topLeft()), at.size());
+    const int below = anchor.bottom() + 10;
+    const int y = below + m_cite->height() <= host->height() - 12 ? below : anchor.top() - 10 - m_cite->height();
+    m_cite->move(qBound(12, anchor.center().x() - width / 2, host->width() - width - 12),
+                 qBound(12, y, qMax(12, host->height() - m_cite->height() - 12)));
+    m_cite->show();
+    m_cite->raise();
 }
 
-void PaperPanel::copyBibTeX()
+void PaperPanel::copyBibTeX(QPushButton* copied)
 {
     const AnnotationStore::Target target = m_store->targetFor(m_uuid);
     if (!target.isValid())
         return;
     QPointer<PaperPanel> self(this);
+    QPointer<QPushButton> button(copied);
     m_api->exportReferences(
         target.groupId, QStringLiteral("bibtex"), target.remoteFileId,
-        [self](const QString& text) {
+        [self, copied = button](const QString& text) {
             if (!self)
                 return;
             QApplication::clipboard()->setText(text);
-            self->flash(self->m_copyBibTeX, tr("Copied"));
+            if (copied)
+                self->flash(copied, tr("Copied"));
         },
         [self](const ApiError& error) {
             if (self) {
