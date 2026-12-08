@@ -47,7 +47,7 @@ public:
 
     /// Give a tool its button in the title strip, and @p key to open and close it.
     void addSurface(QWidget* widget, SurfaceKind kind, ReaderStyle::Icon icon, const QString& name,
-                    const QKeySequence& key = {});
+                    const QString& shortcutId = {});
     void showSurface(QWidget* widget);
     void toggleSurface(QWidget* widget);
     void addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler);

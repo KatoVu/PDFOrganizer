@@ -30,6 +30,7 @@
 #include "views/listview.h"
 #include "views/readerstyle.h"
 #include "utils/pdfopener.h"
+#include "utils/shortcuts.h"
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
 #include "views/paperpanel.h"
@@ -329,31 +330,10 @@ void MainWindow::initToolBar() {
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   tb->addWidget(spacer);
 
-  auto *viewGroup = new QActionGroup(this);
-  viewGroup->setExclusive(true);
-
-  m_listAction = new QAction(ReaderStyle::icon(ReaderStyle::Icon::List),
-                             QStringLiteral("List"), this);
-  m_listAction->setCheckable(true);
-  m_listAction->setChecked(true);
-  m_listAction->setToolTip(QStringLiteral("List (Ctrl+1)"));
-
-  m_gridAction = new QAction(ReaderStyle::icon(ReaderStyle::Icon::Grid),
-                             QStringLiteral("Grid"), this);
-  m_gridAction->setCheckable(true);
-  m_gridAction->setToolTip(QStringLiteral("Covers (Ctrl+2)"));
-
-  viewGroup->addAction(m_listAction);
-  viewGroup->addAction(m_gridAction);
   tb->addAction(m_listAction);
   tb->addAction(m_gridAction);
   tb->addSeparator();
   tb->addAction(m_detailsAction);
-
-  connect(m_listAction, &QAction::triggered, this,
-          &MainWindow::switchToListView);
-  connect(m_gridAction, &QAction::triggered, this,
-          &MainWindow::switchToGridView);
 }
 
 void MainWindow::initMenuBar() {
@@ -361,17 +341,16 @@ void MainWindow::initMenuBar() {
   QMenu *fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
 
   QAction *openPdfAct = fileMenu->addAction(QStringLiteral("&Open PDF…"));
-  openPdfAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
-  openPdfAct->setToolTip(QStringLiteral("Read any PDF, in your library or not"));
+  Shortcuts::attach(openPdfAct, QStringLiteral("library.openPdf"));
   connect(openPdfAct, &QAction::triggered, this, &MainWindow::chooseAndRead);
   QAction *addFolderAct = fileMenu->addAction(QStringLiteral("Add &Folder…"));
-  addFolderAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
+  Shortcuts::attach(addFolderAct, QStringLiteral("library.addFolder"));
   connect(addFolderAct, &QAction::triggered, this,
           &MainWindow::onAddFolderRequested);
 
   m_joinFolderAction =
       fileMenu->addAction(QStringLiteral("&Join Shared Folder…"));
-  m_joinFolderAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+  Shortcuts::attach(m_joinFolderAction, QStringLiteral("library.join"));
   m_joinFolderAction->setStatusTip(
       QStringLiteral("Enter a share code to sync someone else's folder here"));
   connect(m_joinFolderAction, &QAction::triggered, this,
@@ -408,27 +387,33 @@ void MainWindow::initMenuBar() {
   // ── View ──────────────────────────────────────────────────────────────────
   QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("&View"));
 
-  QAction *listViewAct = viewMenu->addAction(QStringLiteral("&List View"));
-  listViewAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+1")));
-  connect(listViewAct, &QAction::triggered, this,
+  auto *viewGroup = new QActionGroup(this);
+  viewGroup->setExclusive(true);
+  m_listAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::List),
+                                     QStringLiteral("&List"));
+  m_listAction->setCheckable(true);
+  m_listAction->setChecked(true);
+  Shortcuts::attach(m_listAction, QStringLiteral("library.list"));
+  m_gridAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::Grid),
+                                     QStringLiteral("&Covers"));
+  m_gridAction->setCheckable(true);
+  Shortcuts::attach(m_gridAction, QStringLiteral("library.grid"));
+  viewGroup->addAction(m_listAction);
+  viewGroup->addAction(m_gridAction);
+  connect(m_listAction, &QAction::triggered, this,
           &MainWindow::switchToListView);
-
-  QAction *gridViewAct = viewMenu->addAction(QStringLiteral("&Grid View"));
-  gridViewAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+2")));
-  connect(gridViewAct, &QAction::triggered, this,
+  connect(m_gridAction, &QAction::triggered, this,
           &MainWindow::switchToGridView);
 
   viewMenu->addSeparator();
   m_sidebarAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::PanelLeft),
                                         QStringLiteral("&Sidebar"));
   m_sidebarAction->setCheckable(true);
-  m_sidebarAction->setShortcut(QKeySequence(QStringLiteral("F9")));
-  m_sidebarAction->setToolTip(QStringLiteral("Sidebar (F9)"));
+  Shortcuts::attach(m_sidebarAction, QStringLiteral("library.sidebar"));
   m_detailsAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::PanelRight),
                                         QStringLiteral("&Details"));
   m_detailsAction->setCheckable(true);
-  m_detailsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
-  m_detailsAction->setToolTip(QStringLiteral("Details (Ctrl+I)"));
+  Shortcuts::attach(m_detailsAction, QStringLiteral("library.details"));
   connect(m_sidebarAction, &QAction::toggled, this, [this](bool on) {
     m_db->setSetting(QStringLiteral("showFolderPanel"), on);
     applyPanelVisibility(on, m_detailsAction->isChecked());
@@ -440,7 +425,7 @@ void MainWindow::initMenuBar() {
 
   viewMenu->addSeparator();
   QAction *findAct = viewMenu->addAction(QStringLiteral("&Find…"));
-  findAct->setShortcut(QKeySequence::Find);
+  Shortcuts::attach(findAct, QStringLiteral("library.find"));
   connect(findAct, &QAction::triggered, this, [this]() {
     m_searchEdit->setFocus(Qt::ShortcutFocusReason);
     m_searchEdit->selectAll();
@@ -459,7 +444,7 @@ void MainWindow::initMenuBar() {
 
   toolsMenu->addSeparator();
   QAction *settingsAct = toolsMenu->addAction(QStringLiteral("&Settings…"));
-  settingsAct->setShortcut(QKeySequence::Preferences);
+  Shortcuts::attach(settingsAct, QStringLiteral("library.settings"));
   connect(settingsAct, &QAction::triggered, this, &MainWindow::openSettings);
 
   // ── Help ──────────────────────────────────────────────────────────────────
@@ -4931,6 +4916,13 @@ void MainWindow::applyDarkTheme(bool enabled) {
             font-size: 9pt;
         }
         QMainWindow, QDialog { background-color: #1e2024; }
+        QToolTip {
+            background-color: #2a2d33;
+            color: #e0e3e8;
+            border: 1px solid #3a3d42;
+            border-radius: 5px;
+            padding: 4px 7px;
+        }
 
         /* ── Toolbar ── */
         QToolBar {
@@ -5180,6 +5172,27 @@ void MainWindow::applyDarkTheme(bool enabled) {
             left: 12px;
             padding: 0 4px;
         }
+
+        /* ── Settings ── */
+        QTabWidget#settingsPages::pane { border: none; border-top: 1px solid #30333a; padding-top: 8px; }
+        QTabWidget#settingsPages QTabBar::tab {
+            background: transparent;
+            color: #8a8d95;
+            padding: 6px 14px;
+            border: none;
+            border-bottom: 2px solid transparent;
+        }
+        QTabWidget#settingsPages QTabBar::tab:selected { color: #e0e3e8; border-bottom-color: #4d8eff; }
+        QTabWidget#settingsPages QTabBar::tab:hover { color: #e0e3e8; }
+        QTreeWidget#shortcutTree {
+            background: #1b1d21;
+            border: 1px solid #30333a;
+            border-radius: 6px;
+            outline: none;
+        }
+        QTreeWidget#shortcutTree::item { padding: 3px 2px; }
+        QTreeWidget#shortcutTree::item:selected { background: #2b4060; color: #e0e3e8; }
+        QLabel#settingsNote { color: #d0a24c; font-size: 8pt; }
 
         /* ── Checkbox ── */
         QCheckBox { color: #e0e3e8; spacing: 6px; }
