@@ -20,6 +20,7 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QTimer>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 
@@ -72,6 +73,7 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     , m_store(store)
     , m_db(db)
     , m_uuid(fileUuid)
+    , m_chat(QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
     setObjectName(QStringLiteral("askPanel"));
     auto* root = new QVBoxLayout(this);
@@ -83,16 +85,21 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     auto* setupLayout = new QVBoxLayout(m_setup);
     setupLayout->setContentsMargins(16, 20, 16, 16);
     setupLayout->setSpacing(10);
-    setupLayout->addWidget(label(tr("Ask AI about this paper"), QStringLiteral("askTitle"), m_setup));
-    m_setupText = label(tr("Questions run from this computer, with your own Gemini API key or a model on this "
-                           "machine through Ollama. Your conversation stays here until you choose to leave "
-                           "a note for the group."),
-                        QStringLiteral("askBody"), m_setup);
+    setupLayout->addWidget(label(tr("Sign in to keep asking"), QStringLiteral("askTitle"), m_setup));
+    setupLayout->addWidget(label(tr("Gemini, which answers Ask AI from a browser on this computer, wants a Google "
+                                    "sign-in before it answers again. Your conversation stays here until you choose "
+                                    "to leave a note for the group."),
+                                 QStringLiteral("askBody"), m_setup));
+    m_signInButton = button(tr("Sign in to Gemini…"), QStringLiteral("askCta"), m_setup);
+    setupLayout->addWidget(m_signInButton);
+    m_setupText = label({}, QStringLiteral("threadMeta"), m_setup);
+    m_setupText->hide();
     setupLayout->addWidget(m_setupText);
-    auto* setupButton = button(tr("Set up AI…"), QStringLiteral("askCta"), m_setup);
-    setupLayout->addWidget(setupButton);
+    auto* setupButton = button(tr("Browser settings"), QStringLiteral("threadAction"), m_setup);
+    setupLayout->addWidget(setupButton, 0, Qt::AlignLeft);
     setupLayout->addStretch();
     root->addWidget(m_setup, 1);
+    connect(m_signInButton, &QPushButton::clicked, this, &AskPanel::signIn);
     connect(setupButton, &QPushButton::clicked, this, &AskPanel::setupRequested);
 
     m_scroll = new QScrollArea(this);
@@ -176,10 +183,8 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     connect(m_noteButton, &QPushButton::clicked, this, &AskPanel::writeNote);
     connect(m_clearButton, &QPushButton::clicked, this, &AskPanel::clearConversation);
     connect(m_askButton, &QPushButton::clicked, this, [this] { ask(m_input->toPlainText().trimmed()); });
-    connect(AiClient::instance(), &AiClient::settingsChanged, this, [this] {
-        m_paperText.clear();
-        refreshState();
-    });
+    connect(AiClient::instance(), &AiClient::settingsChanged, this, &AskPanel::refreshState);
+    connect(AiClient::instance(), &AiClient::signedInChanged, this, &AskPanel::refreshState);
 
     for (const DatabaseManager::AiLine& line : m_db->aiLines(m_uuid)) {
         if (line.kind != QLatin1String("chat"))
@@ -206,6 +211,34 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     refreshState();
 }
 
+AskPanel::~AskPanel()
+{
+    AiClient::instance()->forget(m_chat);
+}
+
+void AskPanel::signIn()
+{
+    m_signInButton->setEnabled(false);
+    m_setupText->setText(tr("A browser window opened. Sign in to Google there; it closes by itself once Gemini "
+                            "is ready. The first time can take a few minutes while Playwright is set up."));
+    m_setupText->show();
+    QPointer<AskPanel> self(this);
+    AiClient::instance()->signIn(
+        [self](const QString&) {
+            if (!self)
+                return;
+            self->m_setupText->hide();
+            self->m_signInButton->setEnabled(true);
+            self->refreshState();
+        },
+        [self](const QString& message) {
+            if (!self)
+                return;
+            self->m_setupText->setText(message);
+            self->m_signInButton->setEnabled(true);
+        });
+}
+
 bool AskPanel::shared() const
 {
     return m_store->targetFor(m_uuid).isValid();
@@ -213,19 +246,17 @@ bool AskPanel::shared() const
 
 void AskPanel::refreshState()
 {
-    const bool ready = AiClient::configured();
+    const bool ready = !AiClient::needsSignIn();
     m_setup->setVisible(!ready);
     m_scroll->setVisible(ready);
     m_composer->setVisible(ready);
     if (!ready)
         return;
 
-    const bool local = AiClient::settings().provider == AiClient::Provider::Ollama;
-    m_privacy->setText(local ? tr("Runs on this computer through Ollama. Only you see this conversation.")
-                             : tr("Asked from this computer with your Gemini key. Only you see this conversation."));
-    m_privacy->setToolTip(local ? tr("Nothing leaves this computer unless you leave a note for the group.")
-                                : tr("Your questions and the paper's text go from this computer to Google. "
-                                     "Nothing goes to the PDF Organizer server or the group unless you leave a note."));
+    m_privacy->setText(tr("Asked through Gemini in a browser on this computer. Only you see this conversation."));
+    m_privacy->setToolTip(tr("Your questions and the parts of the paper they need go to gemini.google.com under "
+                             "your Google account. Nothing goes to the PDF Organizer server or the group unless "
+                             "you leave a note."));
 
     const bool talking = !m_conversation->isEmpty();
     const bool answered = std::any_of(m_turns.cbegin(), m_turns.cend(),
@@ -243,7 +274,7 @@ void AskPanel::refreshState()
 void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF>& shapes)
 {
     m_pane->showSurface(this);
-    if (selection.trimmed().isEmpty() || !AiClient::configured() || m_busy)
+    if (selection.trimmed().isEmpty() || AiClient::needsSignIn() || m_busy)
         return;
     QString context;
     if (QPdfDocument* doc = m_pane->document(); doc && page >= 0 && page < doc->pageCount())
@@ -251,8 +282,8 @@ void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF
     const QString passage = selection.left(5000);
     const QString shown = tr("Explain “%1”").arg(clip(passage, 160));
     const QString question = QStringLiteral("Explain this passage: “%1”").arg(passage);
-    send(shown, question, {page, shapes, passage, {}}, [passage, context](auto done, auto failed) {
-        AiClient::instance()->explain(passage, context, done, failed);
+    send(shown, question, {page, shapes, passage, {}}, [chat = m_chat, passage, context](auto done, auto failed) {
+        AiClient::instance()->explain(chat, passage, context, done, failed);
     });
 }
 
@@ -278,7 +309,7 @@ void AskPanel::clearFocus()
 
 void AskPanel::ask(const QString& question)
 {
-    if (question.isEmpty() || !AiClient::configured() || m_busy)
+    if (question.isEmpty() || AiClient::needsSignIn() || m_busy)
         return;
     m_input->clear();
     QPointer<AskPanel> self(this);
@@ -292,8 +323,8 @@ void AskPanel::ask(const QString& question)
         Anchor anchor = focus;
         anchor.asked = question;
         send(QStringLiteral("“%1”\n%2").arg(clip(focus.quote, 90), question), question, anchor,
-             [turns, around, focus](auto done, auto failed) {
-                 AiClient::instance()->chat(turns, around, focus.quote, done, failed);
+             [chat = m_chat, turns, around, focus](auto done, auto failed) {
+                 AiClient::instance()->chat(chat, turns, around, focus.quote, done, failed);
              });
         return;
     }
@@ -307,7 +338,7 @@ void AskPanel::ask(const QString& question)
             }
             QList<AiClient::Turn> turns = self->recentTurns();
             turns.append({QStringLiteral("user"), question});
-            AiClient::instance()->chat(turns, text, {}, done, failed);
+            AiClient::instance()->chat(self->m_chat, turns, text, {}, done, failed);
         });
     });
 }
@@ -317,8 +348,7 @@ void AskPanel::send(const QString& shown, const QString& question, const Anchor&
 {
     m_busy = true;
     addQuestion(shown);
-    QLabel* pending = label(anchor.page < 0 ? tr("Reading the paper…") : tr("Thinking…"), QStringLiteral("threadMeta"),
-                            m_scroll->widget());
+    QLabel* pending = label(tr("Asking Gemini…"), QStringLiteral("threadMeta"), m_scroll->widget());
     m_conversation->addWidget(pending);
     refreshState();
     QPointer<AskPanel> self(this);
@@ -438,7 +468,7 @@ void AskPanel::writeNote()
     m_noteButton->setText(tr("Writing the note…"));
     QPointer<AskPanel> self(this);
     AiClient::instance()->note(
-        recentTurns(), m_focus.quote,
+        m_chat, recentTurns(), m_focus.quote,
         [self](const QString& text) {
             if (!self)
                 return;
@@ -539,6 +569,9 @@ void AskPanel::clearConversation()
 {
     m_db->clearAiLines(m_uuid, QStringLiteral("chat"));
     m_turns.clear();
+    AiClient::instance()->forget(m_chat);
+    m_chat = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_busy = false;
     m_note = nullptr;
     while (QLayoutItem* item = m_conversation->takeAt(0)) {
         if (QWidget* widget = item->widget()) {

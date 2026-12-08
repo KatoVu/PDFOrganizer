@@ -1,0 +1,146 @@
+import queue
+
+from webchat.bridge import Bridge
+from webchat.errors import LoginRequiredError, SiteError
+
+
+class Reply:
+    def __init__(self, text):
+        self.text = text
+
+
+class Page:
+    def __init__(self):
+        self.closed = False
+        self.sent = []
+
+    def is_closed(self):
+        return self.closed
+
+    def close(self):
+        self.closed = True
+
+    def locator(self, selector):
+        return self
+
+    def count(self):
+        return 0
+
+
+class Sent:
+    def __init__(self, page, prompt):
+        self.page = page
+        self.prompt = prompt
+
+
+class Session:
+    def __init__(self, fail_check=None):
+        self.tabs = {}
+        self.closed = False
+        self.fail_check = fail_check
+        self.site = type("Site", (), {"responses": ("x",)})
+
+    def tab(self, index):
+        return self.tabs.setdefault(index, Page())
+
+    def send(self, prompt, *, new_chat, page):
+        page.sent.append((prompt, new_chat))
+        return Sent(page, prompt)
+
+    def check(self, sent):
+        if self.fail_check:
+            raise self.fail_check
+        return Reply(f"re: {sent.prompt}")
+
+    def close(self):
+        self.closed = True
+
+
+def run(requests, sessions):
+    out = []
+    opened = []
+
+    def open_session(signing_in):
+        session = sessions.pop(0)
+        if isinstance(session, Exception):
+            raise session
+        opened.append((session, signing_in))
+        return session
+
+    q = queue.Queue()
+    for request in requests:
+        q.put(request)
+    q.put(None)
+    Bridge(open_session, out.append).run(q)
+    return out, opened
+
+
+def ask(rid, chat):
+    return {"id": rid, "op": "ask", "chat": chat, "opening": f"open {rid}", "followup": f"follow {rid}"}
+
+
+def test_a_chat_opens_once_then_follows_up_in_its_own_tab():
+    session = Session()
+    out, opened = run([ask(1, "a"), ask(2, "b")], [session])
+    assert {m["id"]: m for m in out} == {
+        1: {"id": 1, "text": "re: open 1", "opened": True},
+        2: {"id": 2, "text": "re: open 2", "opened": True},
+    }
+    assert session.tabs[1].sent == [("open 1", True)] and session.tabs[2].sent == [("open 2", True)]
+    assert len(opened) == 1 and opened[0][1] is False
+    assert session.closed
+
+
+def test_follow_up_and_forget():
+    session = Session()
+    out = []
+    bridge = Bridge(lambda signing_in: session, out.append)
+    bridge.handle(ask(1, "a"))
+    bridge.poll()
+    bridge.handle(ask(2, "a"))
+    bridge.poll()
+    assert out[-1] == {"id": 2, "text": "re: follow 2", "opened": False}
+    assert session.tabs[1].sent == [("open 1", True), ("follow 2", False)]
+
+    bridge.handle({"id": 3, "op": "forget", "chat": "a"})
+    assert out[-1] == {"id": 3} and session.tabs[1].closed
+    bridge.handle(ask(4, "a"))
+    bridge.poll()
+    assert out[-1] == {"id": 4, "text": "re: open 4", "opened": True}
+    assert session.tabs[2].sent == [("open 4", True)]
+
+
+def test_a_signed_out_browser_fails_the_request_and_tries_again_next_time():
+    out, opened = run([ask(1, "a"), ask(2, "a")], [LoginRequiredError("Gemini is not signed in."), Session()])
+    assert out[0] == {"id": 1, "error": "Gemini is not signed in.", "kind": "LoginRequiredError"}
+    assert out[1]["text"] == "re: open 2" and out[1]["opened"] is True
+    assert len(opened) == 1
+
+
+def test_a_failed_reply_drops_the_tab_so_the_next_question_starts_over():
+    session = Session(fail_check=SiteError("Gemini showed an error: oops"))
+    out = []
+    bridge = Bridge(lambda signing_in: session, out.append)
+    bridge.handle(ask(1, "a"))
+    bridge.poll()
+    assert out == [{"id": 1, "error": "Gemini showed an error: oops", "kind": "SiteError"}]
+    assert session.tabs[1].closed and "a" not in bridge.tabs and bridge.session is session
+
+    session.fail_check = None
+    bridge.handle(ask(2, "a"))
+    bridge.poll()
+    assert out[-1]["opened"] is True and session.tabs[2].sent == [("open 2", True)]
+
+
+def test_login_opens_a_visible_session_and_closes_it():
+    first, visible = Session(), Session()
+    out, opened = run([ask(1, "a"), {"id": 2, "op": "login"}], [first, visible])
+    assert out[-1] == {"id": 2}
+    assert [signing_in for _, signing_in in opened] == [False, True]
+    assert first.closed and visible.closed
+
+
+def test_bad_requests_answer_with_an_error_and_keep_the_bridge_running():
+    out, _ = run([{"id": 1, "op": "nope"}, {"id": 2, "op": "ask"}, ask(3, "a")], [Session()])
+    assert out[0]["kind"] == "BridgeError" and out[1]["kind"] == "BridgeError"
+    assert out[2]["text"] == "re: open 3"

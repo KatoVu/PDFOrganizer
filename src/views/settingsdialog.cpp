@@ -18,6 +18,9 @@
 #include "utils/shortcuts.h"
 
 #include <QAction>
+#include <QDir>
+#include <QFileInfo>
+#include <QPointer>
 #include <QSettings>
 
 SettingsDialog::SettingsDialog(DatabaseManager* db, QWidget* parent)
@@ -101,38 +104,29 @@ QWidget* SettingsDialog::buildAiPage()
     auto* page = new QWidget(m_pages);
     auto* layout = new QVBoxLayout(page);
     auto* intro = new QLabel(QStringLiteral(
-        "Ask AI, Explain and the notes it writes run from this computer. Choose what "
-        "answers: Gemini with your own API key, or a model on this machine through Ollama."), page);
+        "Ask AI, Explain and the notes it writes use Gemini at gemini.google.com, in a hidden browser on "
+        "this computer. There is no API key, and nothing goes through the PDF Organizer server."), page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
+    auto* account = new QHBoxLayout;
+    m_aiStatus = new QLabel(page);
+    m_aiStatus->setWordWrap(true);
+    m_aiSignIn = new QPushButton(page);
+    account->addWidget(m_aiStatus, 1);
+    account->addWidget(m_aiSignIn, 0, Qt::AlignTop);
+    layout->addLayout(account);
+
     m_aiForm = new QFormLayout;
-    m_aiProvider = new QComboBox(page);
-    m_aiProvider->addItem(QStringLiteral("Gemini, with your API key"), int(AiClient::Provider::Gemini));
-    m_aiProvider->addItem(QStringLiteral("Ollama, on this computer"), int(AiClient::Provider::Ollama));
-    m_aiForm->addRow(QStringLiteral("Answer with:"), m_aiProvider);
-
-    m_aiKey = new QLineEdit(page);
-    m_aiKey->setEchoMode(QLineEdit::Password);
-    QAction* reveal = m_aiKey->addAction(QIcon(), QLineEdit::TrailingPosition);
-    reveal->setText(QStringLiteral("Show"));
-    reveal->setToolTip(QStringLiteral("Show or hide the key"));
-    reveal->setCheckable(true);
-    connect(reveal, &QAction::toggled, m_aiKey, [this](bool shown) {
-        m_aiKey->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
-    });
-    m_aiForm->addRow(QStringLiteral("API key:"), m_aiKey);
-    m_aiKeyLink = new QLabel(QStringLiteral(
-        "<a href=\"https://aistudio.google.com/apikey\" style=\"color:#8ab4ff;\">Get a key from Google AI Studio</a>"), page);
-    m_aiKeyLink->setOpenExternalLinks(true);
-    m_aiForm->addRow(QString(), m_aiKeyLink);
-
-    m_ollamaUrl = new QLineEdit(page);
-    m_ollamaUrl->setPlaceholderText(QStringLiteral("http://localhost:11434"));
-    m_aiForm->addRow(QStringLiteral("Ollama address:"), m_ollamaUrl);
-
-    m_aiModel = new QLineEdit(page);
-    m_aiForm->addRow(QStringLiteral("Model:"), m_aiModel);
+    m_aiBrowser = new QComboBox(page);
+    m_aiBrowser->addItem(QStringLiteral("Chromium, Chrome or Edge"), int(AiClient::Browser::Chromium));
+    m_aiBrowser->addItem(QStringLiteral("Camoufox, downloaded once, harder for bot checks to spot"),
+                         int(AiClient::Browser::Camoufox));
+    m_aiForm->addRow(QStringLiteral("Browser:"), m_aiBrowser);
+    m_aiChromePath = new QLineEdit(page);
+    m_aiForm->addRow(QStringLiteral("Browser path:"), m_aiChromePath);
+    m_aiShowBrowser = new QCheckBox(QStringLiteral("Show the browser while Gemini answers"), page);
+    m_aiForm->addRow(QString(), m_aiShowBrowser);
     layout->addLayout(m_aiForm);
 
     m_aiNote = new QLabel(page);
@@ -141,34 +135,81 @@ QWidget* SettingsDialog::buildAiPage()
     layout->addWidget(m_aiNote);
     layout->addStretch();
 
-    const QSettings stored;
     const AiClient::Settings current = AiClient::settings();
-    m_aiProvider->setCurrentIndex(m_aiProvider->findData(int(current.provider)));
-    m_aiKey->setText(stored.value(QStringLiteral("ai/apiKey")).toString());
-    if (!qEnvironmentVariableIsEmpty("PDFORG_GEMINI_API_KEY"))
-        m_aiKey->setPlaceholderText(QStringLiteral("Using PDFORG_GEMINI_API_KEY"));
-    m_aiModel->setText(current.model);
-    m_ollamaUrl->setText(stored.value(QStringLiteral("ai/ollamaUrl")).toString());
-    connect(m_aiProvider, &QComboBox::currentIndexChanged, this, &SettingsDialog::showAiProvider);
-    showAiProvider();
+    m_aiBrowser->setCurrentIndex(m_aiBrowser->findData(int(current.browser)));
+    m_aiChromePath->setText(current.chromePath);
+    const QString found = current.chromePath.isEmpty() ? AiClient::chromium() : QString();
+    m_aiChromePath->setPlaceholderText(!current.chromePath.isEmpty() ? QStringLiteral("Found by itself when empty")
+                                       : found.isEmpty() ? QStringLiteral("None found: give the path to Chrome or Chromium")
+                                                         : found);
+    m_aiShowBrowser->setChecked(current.showBrowser);
+
+    const QString runtime = AiClient::runtime();
+    const QString helper = runtime.isEmpty()
+        ? QStringLiteral("Install uv from astral.sh/uv first: a Python helper drives the browser with Playwright.")
+        : QFileInfo(runtime).baseName() == QLatin1String("uv")
+              ? QStringLiteral("A Python helper drives the browser with Playwright, run by uv, which fetches what "
+                               "it needs the first time.")
+              : QStringLiteral("A Python helper drives the browser with Playwright, run by %1, which needs the "
+                               "packages playwright and camoufox installed.").arg(QDir::toNativeSeparators(runtime));
+    m_aiNote->setText(helper + QStringLiteral(
+        " Gemini sees your questions and the parts of the paper they need, under your Google account and "
+        "Google's terms. If Google asks the browser to prove it is human, turn on Show the browser and pass "
+        "the check in its window."));
+
+    connect(m_aiBrowser, &QComboBox::currentIndexChanged, this, &SettingsDialog::showAiBrowser);
+    connect(m_aiSignIn, &QPushButton::clicked, this, &SettingsDialog::signInToAi);
+    connect(AiClient::instance(), &AiClient::signedInChanged, this, &SettingsDialog::refreshAiStatus);
+    showAiBrowser();
+    refreshAiStatus();
     return page;
 }
 
-void SettingsDialog::showAiProvider()
+void SettingsDialog::showAiBrowser()
 {
-    const auto provider = AiClient::Provider(m_aiProvider->currentData().toInt());
-    const bool gemini = provider == AiClient::Provider::Gemini;
-    m_aiForm->setRowVisible(m_aiKey, gemini);
-    m_aiForm->setRowVisible(m_aiKeyLink, gemini);
-    m_aiForm->setRowVisible(m_ollamaUrl, !gemini);
-    m_aiModel->setPlaceholderText(AiClient::defaultModel(provider));
-    m_aiNote->setText(gemini
-        ? QStringLiteral("Your questions and the paper's text go from this computer straight to Google, "
-                         "under your key and Google's terms. The key is kept unencrypted in this computer's "
-                         "settings. The PDF Organizer server sees neither.")
-        : QStringLiteral("Nothing leaves this computer. Install Ollama and pull a model first, for example "
-                         "\u201collama pull %1\u201d. Long papers need a model with a large context window.")
-              .arg(AiClient::defaultModel(provider)));
+    m_aiForm->setRowVisible(m_aiChromePath,
+                            AiClient::Browser(m_aiBrowser->currentData().toInt()) == AiClient::Browser::Chromium);
+}
+
+void SettingsDialog::refreshAiStatus()
+{
+    const bool signedIn = AiClient::signedIn();
+    m_aiStatus->setText(signedIn ? QStringLiteral("Signed in to Google in this browser, so Gemini answers with "
+                                                  "your account's limits.")
+                                 : QStringLiteral("Not signed in. Gemini also answers signed out, with tighter "
+                                                  "limits; sign in to use your own account."));
+    m_aiSignIn->setText(signedIn ? QStringLiteral("Sign in again…") : QStringLiteral("Sign in to Gemini…"));
+}
+
+void SettingsDialog::saveAiSettings()
+{
+    AiClient::Settings ai;
+    ai.browser = AiClient::Browser(m_aiBrowser->currentData().toInt());
+    ai.chromePath = m_aiChromePath->text();
+    ai.showBrowser = m_aiShowBrowser->isChecked();
+    AiClient::saveSettings(ai);
+}
+
+void SettingsDialog::signInToAi()
+{
+    saveAiSettings();
+    m_aiSignIn->setEnabled(false);
+    m_aiStatus->setText(QStringLiteral("A browser window opened. Sign in to Google there; it closes by itself "
+                                       "once Gemini is ready. The first time can take a few minutes."));
+    QPointer<SettingsDialog> self(this);
+    AiClient::instance()->signIn(
+        [self](const QString&) {
+            if (!self)
+                return;
+            self->m_aiSignIn->setEnabled(true);
+            self->refreshAiStatus();
+        },
+        [self](const QString& message) {
+            if (!self)
+                return;
+            self->m_aiSignIn->setEnabled(true);
+            self->m_aiStatus->setText(message);
+        });
 }
 
 void SettingsDialog::showPage(Page page)
@@ -377,13 +418,7 @@ void SettingsDialog::accept()
 
     emit darkModeChanged(dark);
     Shortcuts::apply(m_keys);
-    AiClient::Settings ai;
-    ai.provider = AiClient::Provider(m_aiProvider->currentData().toInt());
-    ai.apiKey = m_aiKey->text();
-    ai.model = m_aiModel->text();
-    ai.ollamaUrl = QUrl(m_ollamaUrl->text().trimmed().isEmpty() ? m_ollamaUrl->placeholderText()
-                                                                : m_ollamaUrl->text().trimmed());
-    AiClient::saveSettings(ai);
+    saveAiSettings();
 
     // A different server means different accounts, groups and file ids, so the
     // cached remote ids and the saved session must not carry over.

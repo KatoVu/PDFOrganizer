@@ -1,34 +1,47 @@
 #pragma once
+#include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
-#include <QUrl>
+#include <QStringList>
 #include <functional>
 
-class QNetworkAccessManager;
+class QJsonObject;
+class QProcess;
 
-/// AI help on a paper, asked from this computer: Gemini with the reader's
-/// own API key, or a model served by Ollama on this machine. The PDF
-/// Organizer server is never part of it.
+/// AI help on a paper, asked from this computer through Gemini's website in a
+/// browser signed in to the reader's Google account. A Python helper shipped
+/// inside the app (webchat.bridge) drives that browser with Playwright, one tab
+/// per conversation. The PDF Organizer server is never part of it.
 class AiClient : public QObject
 {
     Q_OBJECT
 
 public:
-    enum class Provider { Gemini, Ollama };
+    enum class Browser { Chromium, Camoufox };
 
     struct Settings
     {
-        Provider provider = Provider::Gemini;
-        QString  apiKey;
-        QString  model;   ///< empty: the provider's default
-        QUrl     ollamaUrl;
+        Browser browser = Browser::Chromium;
+        QString chromePath;   ///< empty: the first Chromium, Chrome or Edge found
+        bool    showBrowser = false;
     };
 
     struct Turn
     {
         QString role;   ///< "user" or "model"
         QString text;
+    };
+
+    /// What to type into Gemini: @c opening starts a new chat, @c followUp
+    /// continues one whose tab is still open. The helper picks.
+    struct Prompt
+    {
+        QString opening;
+        QString followUp;
+        bool    openingHasPaper = false;
+        bool    followUpHasPaper = false;
     };
 
     using Done = std::function<void(const QString& answer)>;
@@ -38,30 +51,60 @@ public:
 
     static Settings settings();
     static void     saveSettings(const Settings& settings);
-    static bool     configured();
-    static QString  defaultModel(Provider provider);
-    static QString  providerName();
-    /// How much of a paper's text one request may carry.
+    /// Signed in to Google through signIn(). Gemini also answers signed out, with tighter limits.
+    static bool     signedIn();
+    /// Gemini showed a sign-in wall instead of answering, so asking waits for signIn().
+    static bool     needsSignIn();
+    /// The Chromium-family browser to drive, or empty when none is found.
+    static QString  chromium();
+    /// uv, or a Python to run the helper with; empty when there is neither.
+    static QString  runtime();
+    /// How much of a paper's text one question may carry.
     static int      paperLimit();
 
-    void explain(const QString& passage, const QString& context, Done done, Failed failed);
+    /// Each call names the @p chat it belongs to: one conversation, one Gemini tab.
+    void explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed);
     /// Answer the last of @p turns, from the whole paper or, given a @p passage, from it and @p text around it.
-    void chat(QList<Turn> turns, const QString& text, const QString& passage, Done done, Failed failed);
+    void chat(const QString& chat, const QList<Turn>& turns, const QString& text, const QString& passage,
+              Done done, Failed failed);
     /// A note for the paper's other readers from what @p turns found out.
-    void note(const QList<Turn>& turns, const QString& passage, Done done, Failed failed);
+    void note(const QString& chat, const QList<Turn>& turns, const QString& passage, Done done, Failed failed);
+    /// Close the tab of a conversation the reader cleared or closed.
+    void forget(const QString& chat);
+    /// Open a visible browser to sign in to Google; done once Gemini is ready.
+    void signIn(Done done, Failed failed);
 
-    /// The request body for @p provider.
-    static QByteArray payload(Provider provider, const QString& model, const QString& system,
-                              const QList<Turn>& turns);
-    /// The answer in a reply body, or empty when there is none.
-    static QString answerFrom(Provider provider, const QByteArray& body);
+    static Prompt chatPrompt(const QList<Turn>& turns, const QString& text, const QString& passage, bool paperSent);
+    static Prompt explainPrompt(const QString& passage, const QString& context);
+    static Prompt notePrompt(const QList<Turn>& turns, const QString& passage);
 
 signals:
     void settingsChanged();
+    void signedInChanged();
 
 private:
-    explicit AiClient(QObject* parent = nullptr);
-    void generate(const QString& task, const QList<Turn>& turns, Done done, Failed failed);
+    struct Waiting
+    {
+        QString chat;
+        Prompt  prompt;
+        Done    done;
+        Failed  failed;
+    };
 
-    QNetworkAccessManager* m_net;
+    explicit AiClient(QObject* parent = nullptr);
+    void    ask(const QString& chat, const Prompt& prompt, Done done, Failed failed);
+    void    send(QJsonObject request, Waiting waiting);
+    bool    start(QString* error);
+    void    stop(const QString& reason);
+    void    readAnswers();
+    void    failAll(const QString& message);
+    void    setFlag(const char* key, bool value);
+    QString stoppedMessage() const;
+
+    QProcess*            m_bridge = nullptr;
+    QByteArray           m_buffer;
+    QStringList          m_log;
+    QHash<int, Waiting>  m_waiting;
+    QSet<QString>        m_paperChats;
+    int                  m_nextId = 1;
 };

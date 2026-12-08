@@ -308,35 +308,40 @@ int main(int argc, char** argv)
         check(html.contains(QLatin1String("a@b &lt;x&gt;")), "an e-mail address is not a mention, and text is escaped");
     }
 
-    // ── AI requests from this computer ───────────────────────────────────────
+    // ── What the reader types into Gemini ────────────────────────────────────
     {
-        const QList<AiClient::Turn> turns{{QStringLiteral("user"), QStringLiteral("Q1")},
+        const QList<AiClient::Turn> first{{QStringLiteral("user"), QStringLiteral("Q1")}};
+        const QList<AiClient::Turn> later{{QStringLiteral("user"), QStringLiteral("Q1")},
                                           {QStringLiteral("model"), QStringLiteral("A1")},
                                           {QStringLiteral("user"), QStringLiteral("Q2")}};
-        const QJsonObject gemini = QJsonDocument::fromJson(
-            AiClient::payload(AiClient::Provider::Gemini, QStringLiteral("m"), QStringLiteral("sys"), turns)).object();
-        const QJsonArray contents = gemini.value(QStringLiteral("contents")).toArray();
-        check(contents.size() == 3 && contents[1].toObject().value(QStringLiteral("role")).toString() == QLatin1String("model"),
-              "a Gemini request keeps the turns in order with their roles");
-        check(gemini.value(QStringLiteral("systemInstruction")).toObject().value(QStringLiteral("parts")).toArray()[0]
-                  .toObject().value(QStringLiteral("text")).toString() == QLatin1String("sys"),
-              "the instructions go in Gemini's system field, not in a turn");
-        const QJsonObject ollama = QJsonDocument::fromJson(
-            AiClient::payload(AiClient::Provider::Ollama, QStringLiteral("llama"), QStringLiteral("sys"), turns)).object();
-        const QJsonArray messages = ollama.value(QStringLiteral("messages")).toArray();
-        check(messages.size() == 4 && messages[0].toObject().value(QStringLiteral("role")).toString() == QLatin1String("system")
-                  && messages[2].toObject().value(QStringLiteral("role")).toString() == QLatin1String("assistant")
-                  && !ollama.value(QStringLiteral("stream")).toBool(true),
-              "an Ollama request leads with the instructions and asks for one whole reply");
-        check(AiClient::answerFrom(AiClient::Provider::Gemini,
-                                   R"({"candidates":[{"content":{"parts":[{"text":"plan","thought":true},{"text":" Answer "}]}}]})")
-                  == QLatin1String("Answer"),
-              "Gemini's thinking is left out of the answer");
-        check(AiClient::answerFrom(AiClient::Provider::Gemini, R"({"candidates":[]})").isEmpty(),
-              "a Gemini reply without candidates has no answer");
-        check(AiClient::answerFrom(AiClient::Provider::Ollama, R"({"message":{"role":"assistant","content":"Hi"}})")
-                  == QLatin1String("Hi"),
-              "an Ollama reply's message is the answer");
+
+        const AiClient::Prompt paper = AiClient::chatPrompt(first, QStringLiteral("PAPER"), {}, false);
+        check(paper.opening.startsWith(QLatin1String("You help a research group")) && paper.opening.contains(QLatin1String("PAPER"))
+                  && paper.opening.endsWith(QLatin1String("Q1")) && paper.openingHasPaper,
+              "a new chat opens with the instructions, the paper and the question");
+        check(paper.followUp.contains(QLatin1String("PAPER")) && paper.followUpHasPaper
+                  && !paper.followUp.contains(QLatin1String("You help")),
+              "a chat that has not seen the paper is sent it, without the instructions again");
+        const AiClient::Prompt seen = AiClient::chatPrompt(later, QStringLiteral("PAPER"), {}, true);
+        check(seen.followUp == QLatin1String("Q2") && !seen.followUpHasPaper,
+              "a chat that has the paper is sent only the question");
+        check(seen.opening.contains(QLatin1String("Reader: Q1")) && seen.opening.contains(QLatin1String("AI: A1"))
+                  && !seen.opening.contains(QLatin1String("Reader: Q2")),
+              "a chat opened mid-conversation carries what was said before the question");
+
+        const AiClient::Prompt passage = AiClient::chatPrompt(first, QStringLiteral("PAGE"), QStringLiteral("QUOTE"), false);
+        check(passage.followUp.contains(QLatin1String("QUOTE")) && passage.followUp.contains(QLatin1String("PAGE"))
+                  && !passage.openingHasPaper && !passage.followUpHasPaper,
+              "the first question on a passage sends the passage and its page, not the paper");
+        check(AiClient::chatPrompt(later, QStringLiteral("PAGE"), QStringLiteral("QUOTE"), false).followUp
+                  == QLatin1String("Q2"),
+              "a further question on the same passage is sent alone");
+
+        const AiClient::Prompt note = AiClient::notePrompt(later, {});
+        check(note.opening.contains(QLatin1String("Reader: Q2")) && !note.followUp.contains(QLatin1String("Reader:")),
+              "a note in a new chat carries the conversation; in the same chat it does not need to");
+        check(AiClient::explainPrompt(QStringLiteral("QUOTE"), QStringLiteral("PAGE")).followUp.contains(QLatin1String("QUOTE")),
+              "Explain sends the passage either way");
     }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;

@@ -57,10 +57,13 @@
   as side panels, Paper details (`I`) as a card, and Citations (`G`) as a tab.
   Press `?` for every shortcut; every one can be changed in Settings >
   Shortcuts, and tooltips show the current key.
-- Ask AI runs from your own computer, with your own Gemini API key or a model
-  on your machine through Ollama (Settings > AI); the PDF Organizer server is
-  not involved. Select a passage and choose Ask AI or Explain to send only that
-  passage and its page. When the conversation has found something worth
+- Ask AI uses Gemini's website (gemini.google.com) in a browser on your own
+  computer: no API key, and the PDF Organizer server is not involved. Each
+  conversation gets a tab of its own in a hidden Chromium, Chrome or Edge (or
+  Camoufox), driven by a small Python helper with Playwright. Gemini answers
+  signed out; sign in to Google under Settings > AI to use your own account's
+  limits. Select a
+  passage and choose Ask AI or Explain to send only that passage and its page. When the conversation has found something worth
   keeping, Summarize as a note drafts a note for the group that you can edit
   before leaving it, marked as written by AI. Otherwise the conversation stays
   on your machine.
@@ -88,9 +91,10 @@
 
 All local features (folders, tags, reading, marks, thumbnails, search) work
 without an account. You only need to sign in to share; marks made while signed
-out are shared when their folder joins a group. AI help needs no account,
-only a Gemini key or Ollama; paper details and citations need a group, because
-they go through the server.
+out are shared when their folder joins a group. AI help needs no PDF Organizer
+account, only [uv](https://docs.astral.sh/uv/) (or Python 3.12 with
+`playwright`) to run the browser helper; paper details and citations need a group, because they go
+through the server.
 
 ## Installation
 
@@ -166,11 +170,11 @@ Optional settings in `.env`:
 | `PDFORG_OPENALEX_MAILTO` | A contact address sent to OpenAlex, which gets faster, more reliable answers. |
 | `PDFORG_SEMANTIC_SCHOLAR_API_KEY` | A higher rate limit for the Semantic Scholar fallback. |
 
-AI help is set up in each client, not on the server: with Gemini, the reader's
-questions and the paper's text go from their computer to Google under their
-own key (kept unencrypted in the app's settings, or read from
-`PDFORG_GEMINI_API_KEY`); with Ollama nothing leaves the machine. Lookups send
-only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
+AI help is set up in each client, not on the server: the reader's questions
+and the parts of the paper they need go from their computer to Gemini's
+website, under their own Google account if they signed in. The browser
+profile is kept in the app's data folder. Lookups send only DOIs, arXiv ids and titles
+to OpenAlex and Semantic Scholar.
 
 ## Keyboard shortcuts
 
@@ -212,7 +216,8 @@ Qt desktop client                     FastAPI backend
 - PDF reader             websocket    - Backblaze B2 uploads
 - local SQLite cache,                 - permission checks
   full-text index,                    - OpenAlex, Semantic Scholar
-- AI calls (Gemini or Ollama)           calls
+- Gemini's website through           calls
+  Playwright (webchat/)
 ```
 
 The client doesn't hold any shared credentials. It only knows the server

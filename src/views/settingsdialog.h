@@ -11,6 +11,7 @@ class QFormLayout;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QTabWidget;
 class QTreeWidget;
 
@@ -48,7 +49,10 @@ private:
     void loadSettings();
     QWidget* buildShortcutsPage();
     QWidget* buildAiPage();
-    void showAiProvider();
+    void showAiBrowser();
+    void refreshAiStatus();
+    void saveAiSettings();
+    void signInToAi();
     void setShortcut(const QString& id, const QKeySequence& key);
     void refreshShortcutTree();
 
@@ -68,10 +72,10 @@ private:
     QLabel*     m_shortcutNotice = nullptr;
     QHash<QString, QKeySequence> m_keys;
     QFormLayout* m_aiForm = nullptr;
-    QComboBox*  m_aiProvider = nullptr;
-    QLineEdit*  m_aiKey = nullptr;
-    QLabel*     m_aiKeyLink = nullptr;
-    QLineEdit*  m_aiModel = nullptr;
-    QLineEdit*  m_ollamaUrl = nullptr;
+    QComboBox*  m_aiBrowser = nullptr;
+    QLineEdit*  m_aiChromePath = nullptr;
+    QCheckBox*  m_aiShowBrowser = nullptr;
+    QLabel*     m_aiStatus = nullptr;
+    QPushButton* m_aiSignIn = nullptr;
     QLabel*     m_aiNote = nullptr;
 };
