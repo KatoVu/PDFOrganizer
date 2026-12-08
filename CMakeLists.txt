@@ -24,6 +24,7 @@ set(SOURCES
     src/api/apiclient.cpp
     src/api/apitypes.cpp
 
+    src/models/annotation.cpp
     src/models/pdffile.cpp
     src/models/pdfmodel.cpp
     src/models/tagmodel.cpp
@@ -31,6 +32,7 @@ set(SOURCES
 
     src/database/databasemanager.cpp
 
+    src/controllers/annotationstore.cpp
     src/controllers/folderwatcher.cpp
     src/controllers/pdfcontroller.cpp
     src/controllers/tagcontroller.cpp
@@ -43,10 +45,12 @@ set(SOURCES
     src/views/settingsdialog.cpp
     src/views/logindialog.cpp
     src/views/joingroupdialog.cpp
+    src/views/annotationlayer.cpp
     src/views/pageview.cpp
     src/views/readerpane.cpp
     src/views/readerstyle.cpp
     src/views/readerwindow.cpp
+    src/views/threadpanel.cpp
 
     src/delegates/listdelegate.cpp
     src/delegates/griddelegate.cpp
@@ -63,11 +67,13 @@ set(HEADERS
     src/mainwindow.h
     src/api/apiclient.h
     src/api/apitypes.h
+    src/models/annotation.h
     src/models/pdffile.h
     src/models/pdfmodel.h
     src/models/tagmodel.h
     src/models/foldermodel.h
     src/database/databasemanager.h
+    src/controllers/annotationstore.h
     src/controllers/folderwatcher.h
     src/controllers/pdfcontroller.h
     src/controllers/tagcontroller.h
@@ -79,10 +85,12 @@ set(HEADERS
     src/views/settingsdialog.h
     src/views/logindialog.h
     src/views/joingroupdialog.h
+    src/views/annotationlayer.h
     src/views/pageview.h
     src/views/readerpane.h
     src/views/readerstyle.h
     src/views/readerwindow.h
+    src/views/threadpanel.h
     src/delegates/listdelegate.h
     src/delegates/griddelegate.h
     src/delegates/syncbadge.h
@@ -188,9 +196,15 @@ if(BUILD_API_SMOKETEST)
         src/api/apitypes.cpp
         src/api/apiclient.h
         src/api/apitypes.h
+        src/controllers/annotationstore.cpp
+        src/controllers/annotationstore.h
+        src/database/databasemanager.cpp
+        src/database/databasemanager.h
+        src/models/annotation.cpp
+        src/models/pdffile.cpp
     )
     target_include_directories(apiclient_smoketest PRIVATE src)
-    target_link_libraries(apiclient_smoketest PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
+    target_link_libraries(apiclient_smoketest PRIVATE Qt6::Core Qt6::Gui Qt6::Sql Qt6::Network Qt6::WebSockets)
 endif()
 
 # ── Database test ─────────────────────────────────────────────────────────────
@@ -204,6 +218,7 @@ if(BUILD_DB_TEST)
         tests/database_test.cpp
         src/database/databasemanager.cpp
         src/database/databasemanager.h
+        src/models/annotation.cpp
         src/models/pdffile.cpp
     )
     target_include_directories(database_test PRIVATE src)

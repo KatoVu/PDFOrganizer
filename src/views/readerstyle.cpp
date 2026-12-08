@@ -262,6 +262,68 @@ QString styleSheet()
         QTabWidget#readerTabs QTabBar::tab:selected { background: #27292e; color: #e0e3e8; }
         QTabWidget#readerTabs QTabBar::tab:hover { color: #e0e3e8; }
         PageView { qproperty-groundColor: #1e2024; }
+        QLabel#readerAvatar {
+            color: #1e2024;
+            border-radius: 10px;
+            font-size: 8pt;
+            font-weight: 600;
+        }
+        QWidget#threadPanel, QWidget#threadBar, QWidget#threadList, QScrollArea#threadScroll {
+            background: #1e2024;
+        }
+        QToolButton#threadToggle {
+            background: transparent;
+            border: 1px solid #3a3d42;
+            border-radius: 5px;
+            padding: 4px 9px;
+            color: #b0b3b8;
+        }
+        QToolButton#threadToggle:hover { color: #e0e3e8; border-color: #4a4d52; }
+        QToolButton#threadToggle:checked { background: #2b4060; border-color: #3d5f8f; color: #e0e3e8; }
+        QFrame#threadComposer { background: #27292e; border-bottom: 1px solid #3a3d42; }
+        QFrame#threadComposer QLabel, QFrame#threadCard QLabel, QWidget#threadEntry { background: transparent; }
+        QFrame#threadCard {
+            background: #24262b;
+            border: 1px solid #2d3035;
+            border-radius: 8px;
+        }
+        QFrame#threadCard:hover { border-color: #3a3d42; }
+        QFrame#threadCard[focused="true"] { background: #27292e; border-color: #3d5f8f; }
+        QLabel#threadAuthor { color: #e0e3e8; font-weight: 600; font-size: 9pt; }
+        QLabel#threadMeta { color: #8a8d95; font-size: 8pt; }
+        QLabel#threadPending, QLabel#threadStale { color: #d0a24c; font-size: 8pt; }
+        QLabel#threadQuote {
+            color: #b0b3b8;
+            font-style: italic;
+            border-left: 2px solid #4d8eff;
+            padding: 1px 0 1px 8px;
+        }
+        QLabel#threadBody { color: #e0e3e8; }
+        QPlainTextEdit#threadEditor {
+            background: #1e2024;
+            border: 1px solid #3a3d42;
+            border-radius: 6px;
+            padding: 3px;
+            color: #e0e3e8;
+        }
+        QPlainTextEdit#threadEditor:focus { border-color: #4d8eff; }
+        QPushButton#threadAction {
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+            padding: 3px 7px;
+            color: #8a8d95;
+            font-size: 8pt;
+        }
+        QPushButton#threadAction:hover { background: #2d3035; color: #e0e3e8; }
+        QPushButton#threadPost {
+            background: #2b4060;
+            border: 1px solid #3d5f8f;
+            border-radius: 5px;
+            padding: 4px 12px;
+            color: #e0e3e8;
+        }
+        QPushButton#threadPost:hover { background: #34507a; }
     )");
 }
 

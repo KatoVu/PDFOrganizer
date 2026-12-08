@@ -38,6 +38,8 @@ class ListView;
 class GridView;
 class RecentView;
 class ReaderWindow;
+class AnnotationStore;
+struct Annotation;
 class TagManagerDialog;
 
 /// A create, rename, or delete of a tag *name* — as opposed to assigning one
@@ -202,14 +204,12 @@ private:
     void removeMember(const ApiMember& member);
     void makeOwner(const ApiMember& member);
 
-    /// One note, with Edit/Delete shown only when the signed-in user wrote it.
-    QWidget* buildNoteBubble(const ApiNote& note);
-    /// A note written while offline, still sitting in the local queue. It has no
-    /// id yet, so it cannot be edited or deleted through the API — it is shown
-    /// so that typing a note never looks like it did nothing.
-    QWidget* buildQueuedNoteBubble(const QString& body);
-    void editNote  (const ApiNote& note);
-    void deleteNote(const ApiNote& note);
+    /// Draw the selected file's comments from the local store, without syncing.
+    void drawNotes();
+    /// One comment, with Edit/Delete shown only when the signed-in user wrote it.
+    QWidget* buildNoteBubble(const Annotation& note, int replies);
+    void editNote  (const Annotation& note);
+    void deleteNote(const Annotation& note);
 
     // ── Background activity ───────────────────────────────────────────────────
     /// Say what is happening, without a modal and without disabling anything.
@@ -403,7 +403,6 @@ private:
     void syncNextPendingFile(int groupId, QStringList pending, std::function<void()> onDone);
     void syncNextPendingTag(int groupId, QList<int> pendingFiles, std::function<void()> onDone);
     void syncNextPendingNote(int groupId, QList<int> pendingFiles, std::function<void()> onDone);
-    void syncNotesForFile(int groupId, int remoteFileId, int localFileId, QStringList notes, std::function<void()> onDone);
     /// Drains pending_tag_ops for @p groupId's folder — one queued
     /// create/rename/delete of a tag *name* per id in @p pendingOpIds. Runs
     /// before the other three drains above, so a vocabulary edit has already
@@ -549,6 +548,7 @@ private:
     PdfController*   m_pdfCtrl     = nullptr;
     TagController*   m_tagCtrl     = nullptr;
     ApiClient*       m_api         = nullptr;
+    AnnotationStore* m_store       = nullptr;
     Updater*         m_updater     = nullptr;
 
     // ── Views ─────────────────────────────────────────────────────────────────
@@ -626,7 +626,6 @@ private:
     /// folders keep their links and wait, so a restore picks up exactly where
     /// things were; startNewGroupFor() is the way to move on before then.
     QHash<int, ApiGroup> m_deletedGroups;
-    QList<ApiNote>   m_notes;          ///< Notes for the selected file
     QList<ApiMember> m_members;        ///< Roster of the active group
     /// Directories whose files are being registered right now, so overlapping
     /// scans do not start a second pass over the same folder.

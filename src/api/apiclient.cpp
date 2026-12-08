@@ -65,6 +65,8 @@ void ApiClient::connectWebSocket() {
       QJsonDocument doc(auth);
       m_webSocket->sendTextMessage(
           QString::fromUtf8(doc.toJson(QJsonDocument::Compact)));
+      if (m_viewingFile >= 0)
+        sendViewing();
 
       // Only a genuine reconnect after a drop is news; the first connect
       // right after signing in has nothing queued that sign-in isn't already
@@ -84,6 +86,21 @@ void ApiClient::connectWebSocket() {
                   QJsonDocument::fromJson(msg.toUtf8());
               if (!doc.isObject()) {
                 emit syncNeeded();
+                return;
+              }
+
+              if (doc.object().value(QStringLiteral("type")).toString() ==
+                  QLatin1String("presence")) {
+                QList<ApiViewer> viewers;
+                for (const QJsonValue &v :
+                     doc.object().value(QStringLiteral("viewers")).toArray()) {
+                  viewers.append({v.toObject().value(QStringLiteral("user_id")).toInt(-1),
+                                  v.toObject().value(QStringLiteral("name")).toString()});
+                }
+                emit presenceChanged(
+                    doc.object().value(QStringLiteral("group_id")).toInt(-1),
+                    doc.object().value(QStringLiteral("file_id")).toInt(-1),
+                    viewers);
                 return;
               }
 
@@ -741,6 +758,72 @@ void ApiClient::deleteNote(int noteId, VoidHandler onOk, ErrorHandler onError) {
           onOk();
       },
       std::move(onError));
+}
+
+void ApiClient::createAnnotation(int groupId, int fileId,
+                                 const QJsonObject &payload,
+                                 Handler<ApiNote> onOk, ErrorHandler onError) {
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/notes").arg(groupId).arg(fileId),
+      payload, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiNote::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::listNotesSince(int groupId, int fileId, qint64 sinceRev,
+                               Handler<QList<ApiNote>> onOk,
+                               ErrorHandler onError) {
+  send(
+      "GET",
+      QStringLiteral("/groups/%1/files/%2/notes?since=%3")
+          .arg(groupId)
+          .arg(fileId)
+          .arg(sinceRev),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(listFrom<ApiNote>(doc));
+      },
+      std::move(onError));
+}
+
+void ApiClient::resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
+                            ErrorHandler onError) {
+  send(
+      "POST", QStringLiteral("/notes/%1/resolve").arg(noteId),
+      QJsonObject{{QStringLiteral("resolved"), resolved}}, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiNote::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::setViewing(int groupId, int fileId) {
+  if (groupId == m_viewingGroup && fileId == m_viewingFile)
+    return;
+  m_viewingGroup = fileId >= 0 ? groupId : -1;
+  m_viewingFile = fileId;
+  sendViewing();
+}
+
+void ApiClient::sendViewing() {
+  if (!isRealtimeConnected())
+    return;
+  QJsonObject message;
+  if (m_viewingFile >= 0) {
+    message[QStringLiteral("type")] = QStringLiteral("viewing");
+    message[QStringLiteral("group_id")] = m_viewingGroup;
+    message[QStringLiteral("file_id")] = m_viewingFile;
+  } else {
+    message[QStringLiteral("type")] = QStringLiteral("left");
+  }
+  m_webSocket->sendTextMessage(QString::fromUtf8(
+      QJsonDocument(message).toJson(QJsonDocument::Compact)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

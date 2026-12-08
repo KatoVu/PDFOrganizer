@@ -165,6 +165,17 @@ ApiNote ApiNote::fromJson(const QJsonObject& obj)
     note.createdAt  = parseTimestamp(obj.value(QStringLiteral("created_at")));
     note.updatedAt  = parseTimestamp(obj.value(QStringLiteral("updated_at")));
     note.editable   = obj.value(QStringLiteral("editable")).toBool();
+    note.clientId   = obj.value(QStringLiteral("client_id")).toString();
+    note.parentId   = obj.value(QStringLiteral("parent_id")).toInt(-1);
+    note.kind       = obj.value(QStringLiteral("kind")).toString(QStringLiteral("note"));
+    note.page       = obj.value(QStringLiteral("page")).toInt(-1);
+    note.geometry   = obj.value(QStringLiteral("geometry")).toArray();
+    note.quote      = obj.value(QStringLiteral("quote")).toString();
+    note.color      = obj.value(QStringLiteral("color")).toString();
+    note.resolved   = obj.value(QStringLiteral("resolved_at")).isString();
+    note.anchorCurrent = obj.value(QStringLiteral("anchor_current")).toBool(true);
+    note.rev        = obj.value(QStringLiteral("rev")).toInteger();
+    note.deleted    = obj.value(QStringLiteral("deleted")).toBool();
     return note;
 }
 

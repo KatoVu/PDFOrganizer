@@ -22,7 +22,10 @@ ReaderWindow::ReaderWindow(DatabaseManager* db, QWidget* parent)
     m_tabs->tabBar()->setExpanding(false);
     setCentralWidget(m_tabs);
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &ReaderWindow::closeTab);
-    connect(m_tabs, &QTabWidget::currentChanged, this, &ReaderWindow::updateTitle);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+        updateTitle();
+        emit currentPaneChanged(static_cast<ReaderPane*>(m_tabs->currentWidget()));
+    });
 
     auto* closeShortcut = new QShortcut(QKeySequence::Close, this);
     connect(closeShortcut, &QShortcut::activated, this, [this] { closeTab(m_tabs->currentIndex()); });
@@ -87,10 +90,12 @@ void ReaderWindow::updateTitle()
 void ReaderWindow::closeEvent(QCloseEvent* event)
 {
     QSettings().setValue(QStringLiteral("reader/geometry"), saveGeometry());
+    const QSignalBlocker block(m_tabs);
     while (m_tabs->count() > 0) {
         QWidget* pane = m_tabs->widget(0);
         m_tabs->removeTab(0);
         delete pane;
     }
+    emit currentPaneChanged(nullptr);
     event->accept();
 }

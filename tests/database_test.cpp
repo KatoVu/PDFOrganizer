@@ -9,6 +9,8 @@
 #include "database/databasemanager.h"
 
 #include <QCoreApplication>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -82,9 +84,80 @@ int main(int argc, char** argv)
     check(db.readingPosition(path).page == 12 && db.readingPosition(path).zoom == 1.5,
           "the reader position is kept");
 
+    // ── Annotations ──────────────────────────────────────────────────────────
+    Annotation mark;
+    mark.clientId = QStringLiteral("local-1");
+    mark.fileUuid = uuid;
+    mark.kind = QStringLiteral("highlight");
+    mark.page = 3;
+    mark.geometry = {QPolygonF(QRectF(0.1, 0.2, 0.3, 0.02))};
+    mark.quote = QStringLiteral("sparse attention");
+    mark.createdAt = mark.updatedAt = QDateTime::currentDateTimeUtc();
+    db.saveAnnotation(mark);
+    const Annotation loaded = db.annotation(QStringLiteral("local-1"));
+    check(loaded.page == 3 && loaded.geometry.size() == 1
+              && qAbs(loaded.geometry.first().boundingRect().width() - 0.3) < 1e-9,
+          "a mark keeps its page and shape");
+    check(loaded.sync == Annotation::Sync::Create, "a new mark waits to be sent");
+    check(db.getFilesWithPendingNotes() == QList<int>{db.fileId(path)}, "its file has something to send");
+
+    Annotation reply;
+    reply.clientId = QStringLiteral("local-2");
+    reply.fileUuid = uuid;
+    reply.parentClientId = mark.clientId;
+    reply.body = QStringLiteral("why?");
+    reply.createdAt = reply.updatedAt = mark.createdAt.addSecs(1);
+    db.saveAnnotation(reply);
+
+    Annotation theirs = mark;
+    theirs.clientId = QStringLiteral("srv-9");
+    theirs.serverId = 9;
+    theirs.sync = Annotation::Sync::Synced;
+    theirs.createdAt = theirs.updatedAt = mark.createdAt.addSecs(2);
+    db.saveAnnotation(theirs);
+    check(db.annotationsForFile(uuid).size() == 3, "all of a file's notes come back");
+    check(db.annotationIdForServer(9) == QStringLiteral("srv-9"), "a server row is found by its id");
+
+    db.setAnnotationCursor(7, 41, 1234);
+    check(db.annotationCursor(7, 41) == 1234, "the sync cursor is kept");
+
+    db.clearRemoteCache();
+    check(db.annotation(QStringLiteral("srv-9")).clientId.isEmpty(), "signing out forgets the server's notes");
+    check(db.annotation(QStringLiteral("local-1")).isValid(), "but keeps what was never sent");
+    check(db.annotationCursor(7, 41) == 0, "and starts the cursor over");
+
+    db.removeAnnotation(QStringLiteral("local-1"));
+    check(db.annotationsForFile(uuid).isEmpty(), "removing a thread takes its replies");
+
     // ── A file deleted from disk still forgets its identity ──────────────────
     db.deleteFile(path);
     check(db.fileUuid(path).isEmpty(), "a deleted file forgets its identity");
+
+    // ── Notes queued by an older version move into annotations ───────────────
+    {
+        const QString legacyPath = dir.filePath(QStringLiteral("legacy.db"));
+        {
+            QSqlDatabase legacy = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("legacy"));
+            legacy.setDatabaseName(legacyPath);
+            legacy.open();
+            QSqlQuery q(legacy);
+            q.exec(QStringLiteral("CREATE TABLE pdf_files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, "
+                                  "folder_path TEXT NOT NULL, file_name TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0, "
+                                  "last_modified TEXT, last_opened TEXT, page_count INTEGER NOT NULL DEFAULT 0)"));
+            q.exec(QStringLiteral("INSERT INTO pdf_files (path, folder_path, file_name) VALUES ('/x/b.pdf', '/x', 'b.pdf')"));
+            q.exec(QStringLiteral("CREATE TABLE pending_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, pdf_id INTEGER NOT NULL, body TEXT NOT NULL)"));
+            q.exec(QStringLiteral("INSERT INTO pending_notes (pdf_id, body) VALUES (1, 'offline thought')"));
+            legacy.close();
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("legacy"));
+
+        DatabaseManager upgraded;
+        upgraded.open(legacyPath);
+        const QList<Annotation> moved = upgraded.annotationsForFile(upgraded.fileUuid(QStringLiteral("/x/b.pdf")));
+        check(moved.size() == 1 && moved.first().body == QStringLiteral("offline thought")
+                  && moved.first().sync == Annotation::Sync::Create,
+              "a note queued by an older version is kept and still waits to be sent");
+    }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;
     return g_failures ? 1 : 0;

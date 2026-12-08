@@ -1,5 +1,6 @@
 #pragma once
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -151,9 +152,26 @@ struct ApiNote
     /// True when the signed-in user wrote this note. Only then may the client
     /// offer Edit/Delete — the backend enforces the same rule regardless.
     bool      editable = false;
+    QString   clientId;
+    int       parentId = -1;
+    QString   kind = QStringLiteral("note");
+    int       page = -1;
+    QJsonArray geometry;     ///< polygons of [x, y] page fractions
+    QString   quote;
+    QString   color;
+    bool      resolved = false;
+    bool      anchorCurrent = true;
+    qint64    rev = 0;
+    bool      deleted = false;
 
     [[nodiscard]] bool isValid() const { return id >= 0; }
     static ApiNote fromJson(const QJsonObject& obj);
+};
+
+struct ApiViewer
+{
+    int     userId = -1;
+    QString name;
 };
 
 struct ApiSyncStatus

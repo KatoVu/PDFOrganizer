@@ -19,6 +19,8 @@ public:
 
 signals:
     void paneOpened(ReaderPane* pane);
+    /// The paper in front changed; nullptr once the window closes.
+    void currentPaneChanged(ReaderPane* pane);
 
 protected:
     void closeEvent(QCloseEvent* event) override;

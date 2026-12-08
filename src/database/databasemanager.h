@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QDateTime>
+#include "models/annotation.h"
 #include "models/pdffile.h"
 
 /**
@@ -29,6 +30,12 @@
  *                                              said it landed. See below.
  *   folder_groups(folder_path, group_id)     – directory → the backend group
  *                                              holding the PDFs directly in it
+ *   annotations  (client_id, server_id, file_uuid, …, sync_state)
+ *                                            – notes, replies and page marks:
+ *                                              the server's mirrored, plus
+ *                                              local ones not sent yet
+ *   annotation_cursors(group_id, remote_file_id, last_rev)
+ *                                            – how far each file has synced
  *   pending_tag_ops(folder_path, op, tag_name, new_name)
  *                                            – a create/rename/delete of a tag
  *                                              *name* made while folder_path
@@ -92,11 +99,19 @@ public:
     bool            setPendingTags(int fileId, bool pending);
     QList<int>      getFilesWithPendingTags() const;
 
-    // ── Pending Notes ─────────────────────────────────────────────────────────
-    bool            savePendingNote(int fileId, const QString& body);
-    QStringList     getPendingNotes(int fileId) const;
-    bool            clearPendingNotes(int fileId);
-    QList<int>      getFilesWithPendingNotes() const;
+    // ── Annotations ───────────────────────────────────────────────────────────
+    /// Local file ids with notes or marks still waiting to reach the server.
+    QList<int>        getFilesWithPendingNotes() const;
+    bool              saveAnnotation(const Annotation& annotation);
+    Annotation        annotation(const QString& clientId) const;
+    QString           annotationIdForServer(int serverId) const;
+    QList<Annotation> annotationsForFile(const QString& fileUuid) const;
+    /// Drop a row and its replies outright (no tombstone).
+    bool              removeAnnotation(const QString& clientId);
+    QStringList       filesWithPendingAnnotations() const;
+    /// Highest server rev already applied for a group's file.
+    qint64            annotationCursor(int groupId, int remoteFileId) const;
+    bool              setAnnotationCursor(int groupId, int remoteFileId, qint64 rev);
 
     // ── Pending tag vocabulary ops ────────────────────────────────────────────
     // Creating, renaming or deleting a tag *name* — as opposed to assigning one
