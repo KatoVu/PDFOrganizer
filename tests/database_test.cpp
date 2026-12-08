@@ -16,13 +16,16 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "utils/mentions.h"
+#include "utils/richtext.h"
 #include "utils/shortcuts.h"
 
+#include <QFont>
 #include <QGuiApplication>
 #include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QTextStream>
 
 static int g_failures = 0;
@@ -300,12 +303,35 @@ int main(int argc, char** argv)
         check(Mentions::slugFor(QStringLiteral(" BERT: pre-training (2019).PDF")) == QLatin1String("BERT-pre-training-2019"),
               "punctuation in a file name collapses to one dash");
         const QHash<QString, QString> papers{{QStringLiteral("attention-is-all-you-need"), QStringLiteral("/p/a b.pdf")}};
-        const QString html = Mentions::html(QStringLiteral("See @Attention-Is-All-You-Need. And @nobody, a@b <x>"), papers);
-        check(html.contains(QLatin1String("<a href=\"paper:%2Fp%2Fa%20b.pdf\"")), "a known paper becomes a link to its file");
-        check(html.contains(QLatin1String("@Attention-Is-All-You-Need</a>. And")), "the full stop after a mention stays text");
-        check(html.contains(QLatin1String("@nobody,")) && !html.contains(QLatin1String("paper:nobody")),
-              "an unknown name stays plain text");
-        check(html.contains(QLatin1String("a@b &lt;x&gt;")), "an e-mail address is not a mention, and text is escaped");
+        const RichText::Split mentions = RichText::split(QStringLiteral("See @Attention-Is-All-You-Need. And @nobody, a@b"), papers);
+        check(mentions.markdown.contains(QLatin1String("[@Attention-Is-All-You-Need](paper:%2Fp%2Fa%20b.pdf). And")),
+              "a known paper becomes a link to its file, and the full stop after it stays text");
+        check(mentions.markdown.contains(QLatin1String("@nobody, a@b")), "an unknown name or an e-mail address stays text");
+    }
+
+    // ── Markdown and math in comments and answers ──────────────────────────
+    {
+        const RichText::Split s = RichText::split(QStringLiteral(
+            "Cost $5 and $10, but $x^2$ and \\(y\\).\n$$\\sum_i a_i$$\n`$not$` \\$x\\$\n```\n$code$\n```\nend\n\\[z\\]"));
+        check(s.math == QStringList({QStringLiteral("x^2"), QStringLiteral("y"), QStringLiteral("\\sum_i a_i"), QStringLiteral("z")}),
+              "inline and display math is found, money and code are not");
+        check(s.display == QList<bool>({false, false, true, true}), "$$ and \\[ stand on their own lines");
+        check(s.markdown.contains(QLatin1String("Cost $5 and $10")) && s.markdown.contains(QLatin1String("`$not$`"))
+                  && s.markdown.contains(QLatin1String("\n$code$\n")) && s.markdown.contains(QLatin1String("\\$x\\$")),
+              "dollars that are not math stay as written");
+        check(s.markdown.contains(QLatin1String(".  \n")), "a single line break is kept");
+        check(!RichText::split(QStringLiteral("a\nb"), {}, false).markdown.contains(QLatin1String("  \n")),
+              "answers keep Markdown's own line breaks");
+
+        qreal ascent = 0;
+        const QImage drawn = RichText::math(QStringLiteral("\\frac{a}{b}"), false, 16, Qt::white, 1, &ascent);
+        check(!drawn.isNull() && drawn.height() >= 16 && ascent > 0 && ascent < drawn.height(), "MicroTeX draws a fraction");
+        check(RichText::math(QStringLiteral("\\frac{a"), false, 16, Qt::white, 1, &ascent).isNull(), "broken LaTeX draws nothing");
+
+        QTextDocument doc;
+        RichText::render(&doc, QStringLiteral("**bold** $x$ and $\\nope{$"), QFont(), Qt::white, 1);
+        check(doc.toPlainText().startsWith(QLatin1String("bold ")) && doc.toPlainText().contains(QChar::ObjectReplacementCharacter),
+              "Markdown is formatted and a formula becomes an image");
     }
 
     // ── What the reader types into Gemini ────────────────────────────────────

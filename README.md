@@ -49,7 +49,8 @@
   Comments sidebar (`]`) lists every thread by page, with search, filters by
   person, and resolve and reopen. The group sees them, and only the author can
   edit or delete one. Type `@` in a comment to name another paper in the group;
-  the mention becomes a link that opens it.
+  the mention becomes a link that opens it. Comments, notes and AI answers are
+  Markdown, with LaTeX math between `$…$` or `$$…$$` drawn by MicroTeX.
 - Bookmark pages with Ctrl+B. The left drawer has the contents, page
   thumbnails and your bookmarks.
 - The reader shows who else in the group has the same paper open.
@@ -345,4 +346,6 @@ cmake --build build --target apiclient_smoketest
 
 ## License
 
-MIT
+MIT. The math renderer bundles [MicroTeX](https://github.com/NanoMichael/MicroTeX)
+(MIT) with its fonts, and [TinyXML-2](https://github.com/leethomason/tinyxml2)
+(zlib); see `third_party/README.md`.

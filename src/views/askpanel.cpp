@@ -431,7 +431,7 @@ void AskPanel::addAnswer(const QString& text, const Anchor& anchor)
     layout->setSpacing(2);
     auto* body = new WrapText(bubble);
     body->setObjectName(QStringLiteral("askBody"));
-    body->setMarkdown(text);
+    body->setRichText(text, {}, false);
     layout->addWidget(body);
 
     auto* actions = new QHBoxLayout;

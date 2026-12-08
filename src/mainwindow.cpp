@@ -3107,10 +3107,7 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
 
   auto *body = new WrapText(bubble);
   body->setObjectName(QStringLiteral("noteBody"));
-  if (note.ai)
-    body->setMarkdown(note.body);
-  else
-    body->setPlainText(note.body);
+  body->setRichText(note.body, {}, !note.ai);
   bl->addWidget(body);
 
   QStringList footer;
