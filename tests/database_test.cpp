@@ -360,6 +360,32 @@ int main(int argc, char** argv)
         QStandardPaths::setTestModeEnabled(false);
     }
 
+    // ── Answers from the AI APIs ─────────────────────────────────────────────
+    {
+        const auto parse = [](AiClient::Provider provider, const char* json, QString* error) {
+            return AiClient::apiAnswer(provider, QJsonDocument::fromJson(json).object(), error);
+        };
+        QString error;
+        check(parse(AiClient::Provider::Anthropic,
+                    R"({"content":[{"type":"thinking","thinking":""},{"type":"text","text":"A $x^2$"}],"stop_reason":"end_turn"})",
+                    &error) == QStringLiteral("A $x^2$") && error.isEmpty(),
+              "Claude's text blocks are the answer");
+        check(parse(AiClient::Provider::Anthropic, R"({"content":[],"stop_reason":"refusal"})", &error).isEmpty()
+                  && !error.isEmpty(),
+              "a declined Claude request is an error, not an empty answer");
+        error.clear();
+        check(parse(AiClient::Provider::OpenAi, R"({"choices":[{"message":{"role":"assistant","content":"B"}}]})", &error)
+                  == QStringLiteral("B"),
+              "ChatGPT's message is the answer");
+        check(parse(AiClient::Provider::GeminiApi,
+                    R"({"candidates":[{"content":{"parts":[{"text":"why","thought":true},{"text":"C"}]}}]})", &error)
+                  == QStringLiteral("C"),
+              "Gemini's parts are the answer, without its thoughts");
+        check(parse(AiClient::Provider::GeminiApi, R"({"promptFeedback":{"blockReason":"SAFETY"}})", &error).isEmpty()
+                  && error.contains(QLatin1String("SAFETY")),
+              "a blocked Gemini question says why");
+    }
+
     // ── What the reader types into Gemini ────────────────────────────────────
     {
         const QList<AiClient::Turn> first{{QStringLiteral("user"), QStringLiteral("Q1")}};

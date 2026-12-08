@@ -6,6 +6,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
@@ -90,16 +93,75 @@ AiClient* AiClient::instance()
 AiClient::AiClient(QObject* parent)
     : QObject(parent)
 {
-    // Earlier versions kept a Gemini API key here in plain text; nothing reads it now.
+    // An earlier version kept a server-side provider's settings here; nothing reads them now.
     QSettings stored;
     for (const char* key : {"ai/provider", "ai/apiKey", "ai/model", "ai/ollamaUrl"})
         stored.remove(QLatin1String(key));
+}
+
+namespace {
+QString providerKey(AiClient::Provider provider)
+{
+    switch (provider) {
+    case AiClient::Provider::GeminiApi: return QStringLiteral("gemini");
+    case AiClient::Provider::OpenAi: return QStringLiteral("openai");
+    case AiClient::Provider::Anthropic: return QStringLiteral("anthropic");
+    case AiClient::Provider::GeminiWeb: break;
+    }
+    return QStringLiteral("web");
+}
+}
+
+QString AiClient::name(Provider provider)
+{
+    switch (provider) {
+    case Provider::OpenAi: return QStringLiteral("ChatGPT");
+    case Provider::Anthropic: return QStringLiteral("Claude");
+    default: return QStringLiteral("Gemini");
+    }
+}
+
+QString AiClient::defaultModel(Provider provider)
+{
+    switch (provider) {
+    case Provider::GeminiApi: return QStringLiteral("gemini-2.5-flash");
+    case Provider::OpenAi: return QStringLiteral("gpt-5");
+    case Provider::Anthropic: return QStringLiteral("claude-opus-5-5");
+    case Provider::GeminiWeb: break;
+    }
+    return {};
+}
+
+QString AiClient::apiKey(Provider provider)
+{
+    return QSettings().value(QStringLiteral("ai/keys/") + providerKey(provider)).toString().trimmed();
+}
+
+QString AiClient::model(Provider provider)
+{
+    const QString chosen = QSettings().value(QStringLiteral("ai/models/") + providerKey(provider)).toString().trimmed();
+    return chosen.isEmpty() ? defaultModel(provider) : chosen;
+}
+
+bool AiClient::needsKey()
+{
+    const Provider provider = settings().provider;
+    return provider != Provider::GeminiWeb && apiKey(provider).isEmpty();
 }
 
 AiClient::Settings AiClient::settings()
 {
     const QSettings stored;
     Settings settings;
+    const QString service = stored.value(QStringLiteral("ai/service")).toString();
+    for (Provider provider : {Provider::GeminiApi, Provider::OpenAi, Provider::Anthropic}) {
+        if (service == providerKey(provider))
+            settings.provider = provider;
+    }
+    if (settings.provider != Provider::GeminiWeb) {
+        settings.apiKey = apiKey(settings.provider);
+        settings.model = stored.value(QStringLiteral("ai/models/") + providerKey(settings.provider)).toString().trimmed();
+    }
     if (stored.value(QStringLiteral("ai/browser")).toString() == QLatin1String("camoufox"))
         settings.browser = Browser::Camoufox;
     settings.chromePath = stored.value(QStringLiteral("ai/chromePath")).toString().trimmed();
@@ -111,6 +173,21 @@ void AiClient::saveSettings(const Settings& settings)
 {
     const Settings before = AiClient::settings();
     QSettings stored;
+    stored.setValue(QStringLiteral("ai/service"), providerKey(settings.provider));
+    if (settings.provider != Provider::GeminiWeb) {
+        // shortcut: the key sits in the app's settings file like the server password; move it to the OS keychain
+        // if a shared computer needs it.
+        stored.setValue(QStringLiteral("ai/keys/") + providerKey(settings.provider), settings.apiKey.trimmed());
+        stored.setValue(QStringLiteral("ai/models/") + providerKey(settings.provider), settings.model.trimmed());
+    }
+    if (before.provider != settings.provider || before.apiKey != settings.apiKey.trimmed()
+        || before.model != settings.model.trimmed()) {
+        instance()->stop(tr("The AI settings changed. Ask again."));
+        instance()->failAll(tr("The AI settings changed. Ask again."));
+        instance()->m_history.clear();
+        instance()->m_paperChats.clear();
+        emit instance()->settingsChanged();
+    }
     stored.setValue(QStringLiteral("ai/browser"),
                     settings.browser == Browser::Camoufox ? QStringLiteral("camoufox") : QStringLiteral("chromium"));
     stored.setValue(QStringLiteral("ai/chromePath"), settings.chromePath.trimmed());
@@ -132,7 +209,7 @@ bool AiClient::signedIn()
 
 bool AiClient::needsSignIn()
 {
-    return QSettings().value(QStringLiteral("ai/needsSignIn"), false).toBool();
+    return usesBrowser() && QSettings().value(QStringLiteral("ai/needsSignIn"), false).toBool();
 }
 
 void AiClient::setFlag(const char* key, bool value)
@@ -262,7 +339,16 @@ void AiClient::note(const QString& chat, const QList<Turn>& turns, const QString
 void AiClient::forget(const QString& chat)
 {
     m_paperChats.remove(chat);
+    m_history.remove(chat);
     m_queue.removeIf([&chat](const auto& queued) { return queued.second.chat == chat; });
+    for (auto it = m_waiting.begin(); it != m_waiting.end();) {
+        if (it->chat == chat && m_replies.contains(it.key())) {
+            m_replies.take(it.key())->abort();
+            it = m_waiting.erase(it);
+        } else {
+            ++it;
+        }
+    }
     if (m_bridge)
         send({{QStringLiteral("op"), QStringLiteral("forget")}, {QStringLiteral("chat"), chat}}, {});
 }
@@ -282,7 +368,11 @@ void AiClient::ask(const QString& chat, const Prompt& prompt, Done done, Failed 
     if (prompt.opening.isEmpty())
         return;
     QString error;
-    if (!start(&error)) {
+    if (needsKey()) {
+        failed(tr("Add your %1 API key in Settings, under AI.").arg(name()));
+        return;
+    }
+    if (usesBrowser() && !start(&error)) {
         failed(error);
         return;
     }
@@ -308,7 +398,8 @@ void AiClient::pump()
         if (!waiting.chat.isEmpty())
             answering.insert(waiting.chat);
     }
-    for (qsizetype i = 0; i < m_queue.size() && answering.size() < kParallel && m_bridge;) {
+    const bool open = m_bridge || !usesBrowser();
+    for (qsizetype i = 0; i < m_queue.size() && answering.size() < kParallel && open;) {
         // One question at a time per chat: a follow-up waits for the answer before it.
         if (answering.contains(m_queue[i].second.chat)) {
             ++i;
@@ -327,6 +418,11 @@ void AiClient::send(QJsonObject request, Waiting waiting)
     const int id = m_nextId++;
     request.insert(QStringLiteral("id"), id);
     m_waiting.insert(id, std::move(waiting));
+    if (!usesBrowser()) {
+        if (request.value(QStringLiteral("op")).toString() == QLatin1String("ask"))
+            askApi(id, request);
+        return;
+    }
     m_bridge->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }
 
@@ -448,55 +544,62 @@ void AiClient::readAnswers()
     for (qsizetype end = m_buffer.indexOf('\n'); end >= 0; end = m_buffer.indexOf('\n')) {
         const QJsonObject answer = QJsonDocument::fromJson(m_buffer.left(end)).object();
         m_buffer.remove(0, end + 1);
-        const auto found = m_waiting.find(answer.value(QStringLiteral("id")).toInt(-1));
-        if (found == m_waiting.end())
-            continue;
-        const Waiting waiting = found.value();
-        m_waiting.erase(found);
-
-        if (answer.contains(QStringLiteral("error"))) {
-            const QString kind = answer.value(QStringLiteral("kind")).toString();
-            m_paperChats.remove(waiting.chat);
-            const QString message = failure(kind, answer.value(QStringLiteral("error")).toString());
-            if (kind == QLatin1String("LoginRequiredError")) {
-                setFlag("ai/signedIn", false);
-                setFlag("ai/needsSignIn", true);
-                for (const auto& queued : std::exchange(m_queue, {})) {
-                    if (queued.second.failed)
-                        queued.second.failed(message);
-                }
-            }
-            if (waiting.failed && kind != QLatin1String("Forgotten"))
-                waiting.failed(message);
-            continue;
-        }
-        if (!waiting.chat.isEmpty()) {
-            const bool opened = answer.value(QStringLiteral("opened")).toBool();
-            if (opened ? waiting.prompt.openingHasPaper : waiting.prompt.followUpHasPaper)
-                m_paperChats.insert(waiting.chat);
-            else if (opened)
-                m_paperChats.remove(waiting.chat);
-        }
-        if (!waiting.done)
-            continue;
-        if (answer.value(QStringLiteral("files_blocked")).toBool())
-            emit imagesBlocked(waiting.chat);
-        setFlag("ai/needsSignIn", false);
-        if (waiting.chat.isEmpty())
-            setFlag("ai/signedIn", true);
-        const QString text = answer.value(QStringLiteral("text")).toString().trimmed();
-        if (text.isEmpty() && !waiting.chat.isEmpty())
-            waiting.failed(tr("Gemini gave an empty answer. Ask again."));
-        else
-            waiting.done(text);
+        answered(answer);
     }
     pump();
+}
+
+void AiClient::answered(const QJsonObject& answer)
+{
+    const auto found = m_waiting.find(answer.value(QStringLiteral("id")).toInt(-1));
+    if (found == m_waiting.end())
+        return;
+    const Waiting waiting = found.value();
+    m_waiting.erase(found);
+
+    if (answer.contains(QStringLiteral("error"))) {
+        const QString kind = answer.value(QStringLiteral("kind")).toString();
+        m_paperChats.remove(waiting.chat);
+        const QString message = failure(kind, answer.value(QStringLiteral("error")).toString());
+        if (kind == QLatin1String("LoginRequiredError")) {
+            setFlag("ai/signedIn", false);
+            setFlag("ai/needsSignIn", true);
+            for (const auto& queued : std::exchange(m_queue, {})) {
+                if (queued.second.failed)
+                    queued.second.failed(message);
+            }
+        }
+        if (waiting.failed && kind != QLatin1String("Forgotten"))
+            waiting.failed(message);
+        return;
+    }
+    if (!waiting.chat.isEmpty()) {
+        const bool opened = answer.value(QStringLiteral("opened")).toBool();
+        if (opened ? waiting.prompt.openingHasPaper : waiting.prompt.followUpHasPaper)
+            m_paperChats.insert(waiting.chat);
+        else if (opened)
+            m_paperChats.remove(waiting.chat);
+    }
+    if (!waiting.done)
+        return;
+    if (answer.value(QStringLiteral("files_blocked")).toBool())
+        emit imagesBlocked(waiting.chat);
+    setFlag("ai/needsSignIn", false);
+    if (waiting.chat.isEmpty())
+        setFlag("ai/signedIn", true);
+    const QString text = answer.value(QStringLiteral("text")).toString().trimmed();
+    if (text.isEmpty() && !waiting.chat.isEmpty())
+        waiting.failed(tr("%1 gave an empty answer. Ask again.").arg(name()));
+    else
+        waiting.done(text);
 }
 
 void AiClient::failAll(const QString& message)
 {
     const QHash<int, Waiting> waiting = std::exchange(m_waiting, {});
     const auto queued = std::exchange(m_queue, {});
+    for (QNetworkReply* reply : std::exchange(m_replies, {}))
+        reply->abort();
     for (const Waiting& request : waiting) {
         if (request.failed)
             request.failed(message);
@@ -519,4 +622,196 @@ QString AiClient::stoppedMessage() const
     if (m_log.isEmpty())
         return tr("The AI helper could not start. Ask again.");
     return tr("The AI helper stopped: %1").arg(m_log.last().left(300));
+}
+
+namespace {
+
+QJsonObject turn(const QString& role, const QString& text, const QStringList& images = {})
+{
+    return {{QStringLiteral("role"), role}, {QStringLiteral("text"), text},
+            {QStringLiteral("images"), QJsonArray::fromStringList(images)}};
+}
+
+QString mimeOf(const QString& path)
+{
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return ext == QLatin1String("jpg") || ext == QLatin1String("jpeg") ? QStringLiteral("image/jpeg")
+           : ext == QLatin1String("gif")                               ? QStringLiteral("image/gif")
+                                                                       : QStringLiteral("image/png");
+}
+
+QByteArray base64Of(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().toBase64() : QByteArray();
+}
+
+}
+
+void AiClient::askApi(int id, const QJsonObject& request)
+{
+    const QString chat = request.value(QStringLiteral("chat")).toString();
+    const bool opened = m_history.value(chat).isEmpty();
+    QJsonArray turns = m_history.value(chat);
+    QStringList images;
+    for (const QJsonValue& file : request.value(QStringLiteral("files")).toArray())
+        images << file.toString();
+    turns.append(turn(QStringLiteral("user"),
+                      request.value(opened ? QStringLiteral("opening") : QStringLiteral("followup")).toString(),
+                      images));
+
+    const Provider provider = settings().provider;
+    const QString key = apiKey(provider);
+    const QString chosen = model(provider);
+    QNetworkRequest http;
+    http.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    http.setTransferTimeout(300'000);
+    QJsonObject body;
+    QJsonArray messages;
+    for (const QJsonValue& value : std::as_const(turns)) {
+        const QJsonObject t = value.toObject();
+        const bool user = t.value(QStringLiteral("role")).toString() == QLatin1String("user");
+        const QString text = t.value(QStringLiteral("text")).toString();
+        const QJsonArray files = t.value(QStringLiteral("images")).toArray();
+        QJsonArray parts;
+        switch (provider) {
+        case Provider::Anthropic:
+            for (const QJsonValue& file : files)
+                parts.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("image")},
+                                         {QStringLiteral("source"),
+                                          QJsonObject{{QStringLiteral("type"), QStringLiteral("base64")},
+                                                      {QStringLiteral("media_type"), mimeOf(file.toString())},
+                                                      {QStringLiteral("data"),
+                                                       QString::fromLatin1(base64Of(file.toString()))}}}});
+            parts.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")}, {QStringLiteral("text"), text}});
+            messages.append(QJsonObject{{QStringLiteral("role"), user ? QStringLiteral("user") : QStringLiteral("assistant")},
+                                        {QStringLiteral("content"), parts}});
+            break;
+        case Provider::OpenAi:
+            parts.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")}, {QStringLiteral("text"), text}});
+            for (const QJsonValue& file : files)
+                parts.append(QJsonObject{
+                    {QStringLiteral("type"), QStringLiteral("image_url")},
+                    {QStringLiteral("image_url"),
+                     QJsonObject{{QStringLiteral("url"), QStringLiteral("data:%1;base64,%2")
+                                                             .arg(mimeOf(file.toString()),
+                                                                  QString::fromLatin1(base64Of(file.toString())))}}}});
+            messages.append(QJsonObject{{QStringLiteral("role"), user ? QStringLiteral("user") : QStringLiteral("assistant")},
+                                        {QStringLiteral("content"), user ? QJsonValue(parts) : QJsonValue(text)}});
+            break;
+        default:
+            parts.append(QJsonObject{{QStringLiteral("text"), text}});
+            for (const QJsonValue& file : files)
+                parts.append(QJsonObject{{QStringLiteral("inline_data"),
+                                          QJsonObject{{QStringLiteral("mime_type"), mimeOf(file.toString())},
+                                                      {QStringLiteral("data"),
+                                                       QString::fromLatin1(base64Of(file.toString()))}}}});
+            messages.append(QJsonObject{{QStringLiteral("role"), user ? QStringLiteral("user") : QStringLiteral("model")},
+                                        {QStringLiteral("parts"), parts}});
+            break;
+        }
+    }
+    switch (provider) {
+    case Provider::Anthropic:
+        http.setUrl(QUrl(QStringLiteral("https://api.anthropic.com/v1/messages")));
+        http.setRawHeader("x-api-key", key.toUtf8());
+        http.setRawHeader("anthropic-version", "2026-10-21");
+        body = {{QStringLiteral("model"), chosen}, {QStringLiteral("max_tokens"), 16000},
+                {QStringLiteral("messages"), messages}};
+        // A declined request is retried on a model the API picks, where the model supports it.
+        if (chosen.startsWith(QLatin1String("claude-opus-5")) || chosen.startsWith(QLatin1String("claude-fable-5"))
+            || chosen == QLatin1String("claude-sonnet-5-5")) {
+            http.setRawHeader("anthropic-beta", "server-side-fallback-2026-07-01");
+            body.insert(QStringLiteral("fallbacks"), QStringLiteral("default"));
+        }
+        break;
+    case Provider::OpenAi:
+        http.setUrl(QUrl(QStringLiteral("https://api.openai.com/v1/chat/completions")));
+        http.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+        body = {{QStringLiteral("model"), chosen}, {QStringLiteral("messages"), messages}};
+        break;
+    default:
+        http.setUrl(QUrl(QStringLiteral("https://generativelanguage.googleapis.com/v1beta/models/%1:generateContent")
+                             .arg(QString::fromLatin1(QUrl::toPercentEncoding(chosen)))));
+        http.setRawHeader("x-goog-api-key", key.toUtf8());
+        body = {{QStringLiteral("contents"), messages}};
+        break;
+    }
+    if (!m_network)
+        m_network = new QNetworkAccessManager(this);
+    QNetworkReply* reply = m_network->post(http, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    m_replies.insert(id, reply);
+    connect(reply, &QNetworkReply::finished, this, [this, id, reply, turns] {
+        reply->deleteLater();
+        if (m_replies.value(id) != reply)
+            return;
+        m_replies.remove(id);
+        apiReplied(id, reply, turns);
+    });
+}
+
+QString AiClient::apiAnswer(Provider provider, const QJsonObject& reply, QString* error)
+{
+    QString text;
+    if (provider == Provider::Anthropic) {
+        if (reply.value(QStringLiteral("stop_reason")).toString() == QLatin1String("refusal")) {
+            *error = tr("Claude declined to answer this.");
+            return {};
+        }
+        for (const QJsonValue& block : reply.value(QStringLiteral("content")).toArray()) {
+            if (block.toObject().value(QStringLiteral("type")).toString() == QLatin1String("text"))
+                text += block.toObject().value(QStringLiteral("text")).toString();
+        }
+    } else if (provider == Provider::OpenAi) {
+        text = reply.value(QStringLiteral("choices")).toArray().first().toObject()
+                   .value(QStringLiteral("message")).toObject().value(QStringLiteral("content")).toString();
+    } else {
+        const QJsonArray candidates = reply.value(QStringLiteral("candidates")).toArray();
+        if (candidates.isEmpty()) {
+            const QString blocked = reply.value(QStringLiteral("promptFeedback")).toObject()
+                                        .value(QStringLiteral("blockReason")).toString();
+            *error = blocked.isEmpty() ? tr("Gemini gave no answer.") : tr("Gemini blocked the question (%1).").arg(blocked);
+            return {};
+        }
+        for (const QJsonValue& part : candidates.first().toObject().value(QStringLiteral("content")).toObject()
+                                          .value(QStringLiteral("parts")).toArray()) {
+            if (!part.toObject().value(QStringLiteral("thought")).toBool())
+                text += part.toObject().value(QStringLiteral("text")).toString();
+        }
+    }
+    return text.trimmed();
+}
+
+void AiClient::apiReplied(int id, QNetworkReply* reply, const QJsonArray& turns)
+{
+    const Waiting waiting = m_waiting.value(id);
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QJsonObject json = QJsonDocument::fromJson(reply->readAll()).object();
+    const QString who = name();
+    QString error;
+    QString text;
+    if (status == 0) {
+        error = tr("Could not reach %1: %2").arg(who, reply->errorString());
+    } else if (status >= 400) {
+        const QString said = json.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+        error = status == 401 || status == 403
+                    ? tr("%1 refused the API key. Check it in Settings, under AI.").arg(who)
+                : status == 429 ? tr("%1 says the key has reached its rate limit or quota. Try again later.").arg(who)
+                                : tr("%1 did not answer (%2).").arg(who).arg(status);
+        if (!said.isEmpty())
+            error += QLatin1Char(' ') + said.left(300);
+    } else {
+        text = apiAnswer(settings().provider, json, &error);
+    }
+    if (!error.isEmpty()) {
+        answered({{QStringLiteral("id"), id}, {QStringLiteral("error"), error}, {QStringLiteral("kind"), QStringLiteral("ApiError")}});
+    } else {
+        QJsonArray kept = turns;
+        kept.append(turn(QStringLiteral("model"), text));
+        if (!waiting.chat.isEmpty())
+            m_history.insert(waiting.chat, kept);
+        answered({{QStringLiteral("id"), id}, {QStringLiteral("text"), text},
+                  {QStringLiteral("opened"), turns.size() == 1}});
+    }
+    pump();
 }

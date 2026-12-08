@@ -59,10 +59,26 @@ TO_MARKDOWN = r"""
     if (rows.length) rows.splice(1, 0, rows[0].replace(/[^|]+/g, ' --- '));
     return block(rows.join('\n'));
   };
+  // Gemini draws math with KaTeX; its TeX source is on data-math or in KaTeX's annotation.
+  const tex = (node) => {
+    if (node.hasAttribute('data-math')) return node.getAttribute('data-math');
+    const note = node.querySelector('annotation[encoding="application/x-tex"]');
+    return note ? note.textContent : null;
+  };
   function walk(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-    if (node.nodeType !== Node.ELEMENT_NODE || skip.has(node.tagName)) return '';
-    const tag = node.tagName;
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const tag = node.tagName.toUpperCase();
+    if (skip.has(tag)) return '';
+    const cls = String(node.getAttribute('class') || '');
+    if (node.hasAttribute('data-math') || /(^|\s)(katex|katex-display|math-inline|math-block)(\s|$)/.test(cls) || tag === 'MATH') {
+      const source = tex(node);
+      if (source !== null && source.trim()) {
+        const display = /math-block|katex-display/.test(cls) || node.getAttribute('display') === 'block'
+          || !!node.querySelector('.katex-display');
+        return display ? `\n\n$$${source.trim()}$$\n\n` : `$${source.trim()}$`;
+      }
+    }
     if (tag === 'BR') return '\n';
     if (tag === 'STRONG' || tag === 'B') { const t = inline(node); return t.trim() ? `**${t.trim()}**` : t; }
     if (tag === 'EM' || tag === 'I') { const t = inline(node); return t.trim() ? `*${t.trim()}*` : t; }
