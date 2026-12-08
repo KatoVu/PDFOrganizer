@@ -1190,3 +1190,169 @@ def _presence_round_trip(client, alice, bob, carol, group_id, file):
     finally:
         for ws in (alice_ws, bob_ws, carol_ws):
             ws.__exit__(None, None, None)
+
+
+# ── AI help ───────────────────────────────────────────────────────────────────
+
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.routers import ai as ai_router  # noqa: E402
+
+
+def _gemini_answer(text):
+    return {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}}]}
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """A fake Gemini that records what it was sent and answers in turn."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(settings, "gemini_model", "test-model")
+    monkeypatch.setattr(settings, "ai_requests_per_hour", 60)
+    ai_router._calls.clear()
+
+    class Fake:
+        sent: list[httpx.Request] = []
+        replies: list[httpx.Response] = []
+
+        def payload(self, index=-1):
+            return json.loads(self.sent[index].content)
+
+    fake = Fake()
+    fake.sent = []
+    fake.replies = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        fake.sent.append(request)
+        if fake.replies:
+            return fake.replies.pop(0)
+        return httpx.Response(200, json=_gemini_answer(f"answer {len(fake.sent)}"))
+
+    monkeypatch.setattr(ai_router, "transport", httpx.MockTransport(handle))
+    return fake
+
+
+def test_ai_is_off_without_a_key(alice, monkeypatch):
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "")
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    assert alice.get("/ai/status").json() == {"configured": False, "model": None}
+    refused = alice.post(f"{base}/summary", json={"text": "Some paper."})
+    assert refused.status_code == 503
+    assert refused.json()["code"] == "ai_not_configured"
+    assert alice.post(f"{base}/explain", json={"selection": "x"}).status_code == 503
+    assert alice.get(f"{base}/summary").status_code == 404
+
+
+def test_a_summary_is_written_once_and_shared_with_the_group(alice, bob, gemini):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    assert alice.get("/ai/status").json() == {"configured": True, "model": "test-model"}
+    assert bob.get(f"{base}/summary").status_code == 404
+
+    made = alice.post(f"{base}/summary", json={"text": "We study sparse attention."})
+    assert made.status_code == 200, made.text
+    assert made.json()["text"] == "answer 1" and not made.json()["cached"]
+    request = gemini.sent[0]
+    assert request.headers["x-goog-api-key"] == "test-key"
+    assert "models/test-model:generateContent" in str(request.url)
+    assert "We study sparse attention." in json.dumps(gemini.payload())
+
+    seen = bob.get(f"{base}/summary").json()
+    assert seen["text"] == "answer 1" and seen["cached"]
+    again = bob.post(f"{base}/summary", json={"text": "We study sparse attention."}).json()
+    assert again["cached"] and len(gemini.sent) == 1
+
+    redone = bob.post(f"{base}/summary", json={"text": "We study sparse attention.", "refresh": True})
+    assert redone.json()["text"] == "answer 2" and len(gemini.sent) == 2
+    assert alice.get(f"{base}/summary").json()["text"] == "answer 2"
+
+
+def test_a_summary_stays_with_its_group_and_its_content(alice, carol, gemini):
+    group_id = shared_group(alice)
+    client_uuid = str(uuid_module.uuid4())
+    file = register_file(alice, group_id, HASH_A, uuid=client_uuid)
+    alice.post(f"/groups/{group_id}/files/{file['id']}/ai/summary", json={"text": "Paper A."})
+
+    assert carol.get(f"/groups/{group_id}/files/{file['id']}/ai/summary").status_code == 404
+
+    other_group = shared_group(alice)
+    same_content = register_file(alice, other_group, HASH_A)
+    assert alice.get(f"/groups/{other_group}/files/{same_content['id']}/ai/summary").status_code == 404
+
+    register_file(alice, group_id, HASH_B, uuid=client_uuid)
+    assert alice.get(f"/groups/{group_id}/files/{file['id']}/ai/summary").status_code == 404
+
+
+def test_explain_and_chat_send_what_the_reader_gave(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    explained = alice.post(
+        f"{base}/explain", json={"selection": "block-sparse attention", "context": "Section 3."}
+    )
+    assert explained.status_code == 200, explained.text
+    sent = json.dumps(gemini.payload())
+    assert "block-sparse attention" in sent and "Section 3." in sent
+
+    answered = alice.post(
+        f"{base}/chat",
+        json={
+            "text": "Full paper text.",
+            "messages": [
+                {"role": "user", "text": "What is the dataset?"},
+                {"role": "model", "text": "arXiv papers."},
+                {"role": "user", "text": "How many?"},
+            ],
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    contents = gemini.payload()["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user"]
+    assert contents[0]["parts"][0]["text"].startswith("The paper's text:\n\nFull paper text.")
+    assert contents[2]["parts"][0]["text"] == "How many?"
+
+    out_of_turn = alice.post(
+        f"{base}/chat", json={"messages": [{"role": "model", "text": "Hello"}]}
+    )
+    assert out_of_turn.status_code == 422
+
+
+def test_gemini_failures_come_back_as_a_clear_error(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    gemini.replies = [
+        httpx.Response(500, json={"error": {"message": "internal"}}),
+        httpx.Response(200, json={"candidates": [{"finishReason": "SAFETY"}]}),
+    ]
+    for _ in range(2):
+        failed = alice.post(f"{base}/explain", json={"selection": "x"})
+        assert failed.status_code == 502
+        assert failed.json()["code"] == "ai_failed"
+    assert alice.get(f"{base}/summary").status_code == 404
+
+
+def test_ai_requests_are_limited_per_person(alice, bob, gemini, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_requests_per_hour", 2)
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    for _ in range(2):
+        assert alice.post(f"{base}/explain", json={"selection": "x"}).status_code == 200
+    limited = alice.post(f"{base}/explain", json={"selection": "x"})
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "ai_rate_limited"
+    assert bob.post(f"{base}/explain", json={"selection": "x"}).status_code == 200

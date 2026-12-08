@@ -21,7 +21,7 @@ from .errors import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
-from .routers import auth, files, groups, notes, tags, ws
+from .routers import ai, auth, files, groups, notes, tags, ws
 
 logging.basicConfig(level=logging.INFO)
 
@@ -99,6 +99,9 @@ if not settings.b2_configured:
         "clear error. Set the PDFORG_B2_* variables to enable them."
     )
 
+if not settings.gemini_api_key:
+    log.info("PDFORG_GEMINI_API_KEY is not set; AI help is off.")
+
 app.include_router(auth.router)
 app.include_router(groups.router)
 app.include_router(files.router)
@@ -106,6 +109,7 @@ app.include_router(files.sync_router)
 app.include_router(tags.router)
 app.include_router(notes.router)
 app.include_router(ws.router)
+app.include_router(ai.router)
 
 
 @app.get("/health", tags=["meta"])

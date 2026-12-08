@@ -27,7 +27,9 @@ QString hashOf(const QString& path)
     return hash.addData(&file) ? QString::fromLatin1(hash.result().toHex()) : QString();
 }
 
-QStringList pagesOf(const QString& path)
+}
+
+QStringList TextIndexer::readPages(const QString& path)
 {
     QPdfDocument doc;
     if (doc.load(path) != QPdfDocument::Error::None)
@@ -36,8 +38,6 @@ QStringList pagesOf(const QString& path)
     for (int page = 0; page < doc.pageCount(); ++page)
         pages << doc.getAllText(page).text();
     return pages;
-}
-
 }
 
 TextIndexer::TextIndexer(DatabaseManager* db, PdfModel* model, QObject* parent)
@@ -98,7 +98,7 @@ void TextIndexer::next()
             next();
             return;
         }
-        QtConcurrent::run(pagesOf, path).then(this, [this, path, hash, stamp](const QStringList& pages) {
+        QtConcurrent::run(&TextIndexer::readPages, path).then(this, [this, path, hash, stamp](const QStringList& pages) {
             // Stamped even when unreadable, so it is tried again only once it changes.
             const bool stored = !pages.isEmpty() && m_db->storePageText(hash, pages);
             m_db->setTextHash(path, hash, stamp);

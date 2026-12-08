@@ -47,6 +47,7 @@ set(SOURCES
     src/views/logindialog.cpp
     src/views/joingroupdialog.cpp
     src/views/annotationlayer.cpp
+    src/views/askpanel.cpp
     src/views/pageview.cpp
     src/views/readerpane.cpp
     src/views/readerstyle.cpp
@@ -88,6 +89,7 @@ set(HEADERS
     src/views/logindialog.h
     src/views/joingroupdialog.h
     src/views/annotationlayer.h
+    src/views/askpanel.h
     src/views/pageview.h
     src/views/readerpane.h
     src/views/readerstyle.h

@@ -324,6 +324,28 @@ QString styleSheet()
             color: #e0e3e8;
         }
         QPushButton#threadPost:hover { background: #34507a; }
+        QPushButton#threadPost:disabled, QPushButton#threadAction:disabled { color: #6a6d75; }
+        QWidget#askPanel { background: #1e2024; }
+        QLabel#askHeading { color: #e0e3e8; font-weight: 600; font-size: 9pt; }
+        QLabel#askBody { color: #d4d7dc; background: transparent; }
+        QLabel#askBody[placeholder="true"] { color: #8a8d95; }
+        QLabel#askError { color: #ff8a80; font-size: 8pt; background: transparent; }
+        QFrame#askDivider { background: #2d3035; }
+        QFrame#askComposer { background: #1e2024; border-top: 1px solid #2d3035; }
+        QFrame#askComposer QLabel { background: transparent; }
+        QLabel#askQuestion {
+            background: #2b4060;
+            color: #e0e3e8;
+            border-radius: 8px;
+            padding: 7px 10px;
+            margin-left: 28px;
+        }
+        QFrame#askAnswer {
+            background: #24262b;
+            border: 1px solid #2d3035;
+            border-radius: 8px;
+        }
+        QFrame#askAnswer QLabel { background: transparent; }
     )");
 }
 

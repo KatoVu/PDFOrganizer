@@ -287,3 +287,49 @@ class UploadResult(BaseModel):
     already_present: bool
     b2_file_id: str | None
     message: str
+
+
+# ── AI help ───────────────────────────────────────────────────────────────────
+
+MAX_PAPER_CHARS = 400_000
+
+
+class AiStatus(BaseModel):
+    configured: bool
+    model: str | None = None
+
+
+class AiAnswer(BaseModel):
+    text: str
+    model: str
+    created_at: datetime | None = None
+    cached: bool = False
+
+
+class AiSummaryRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_PAPER_CHARS)
+    refresh: bool = False
+
+
+class AiExplainRequest(BaseModel):
+    selection: str = Field(min_length=1, max_length=5000)
+    context: str = Field(default="", max_length=60_000)
+
+
+class AiChatMessage(BaseModel):
+    role: Literal["user", "model"]
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class AiChatRequest(BaseModel):
+    messages: list[AiChatMessage] = Field(min_length=1, max_length=40)
+    text: str = Field(default="", max_length=MAX_PAPER_CHARS)
+
+    @model_validator(mode="after")
+    def _turns_alternate(self) -> AiChatRequest:
+        for index, message in enumerate(self.messages):
+            if message.role != ("user" if index % 2 == 0 else "model"):
+                raise ValueError("Messages must alternate, starting with the user.")
+        if self.messages[-1].role != "user":
+            raise ValueError("The last message must be the user's question.")
+        return self

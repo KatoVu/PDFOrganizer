@@ -367,3 +367,36 @@ class Note(Base):
             "kind IN ('note', 'highlight', 'underline', 'ink')", name="ck_notes_kind"
         ),
     )
+
+
+class AiOutput(Base):
+    """AI text a group keeps for one of its files, e.g. the paper's summary.
+
+    Scoped to the group's listing rather than the shared content: the text it
+    was written from came from a member, so it is only that group's to see.
+    ``file_id`` records which content it was written for, so a listing that
+    moves to new bytes treats the old text as stale.
+    """
+
+    __tablename__ = "ai_outputs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_file_id: Mapped[int] = mapped_column(
+        ForeignKey("group_files.id", ondelete="CASCADE"), nullable=False
+    )
+    file_id: Mapped[int] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("group_file_id", "kind", name="uq_ai_outputs_listing_kind"),
+    )
