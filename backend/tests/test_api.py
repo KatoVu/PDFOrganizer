@@ -1650,3 +1650,79 @@ def test_papers_the_group_keeps_citing_but_does_not_have(alice, openalex):
     assert after["papers_considered"] == 2
     assert [(p["id"], p["cited_by_group"]) for p in after["papers"]] == [("W9", 2)]
     assert after["papers"][0]["file_id"] is None
+
+
+# ── Pictures attached to comments ────────────────────────────────────────────
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
+
+
+def _image_storage(monkeypatch):
+    from app import storage as storage_module
+
+    blobs: dict[str, bytes] = {}
+
+    def upload(content, name):
+        blobs[name] = content
+        return f"id:{name}"
+
+    monkeypatch.setattr(storage_module.storage, "upload", upload)
+    monkeypatch.setattr(storage_module.storage, "download", lambda b2_id: blobs[b2_id[3:]])
+    return blobs
+
+
+def test_members_share_comment_images(alice, bob, carol, monkeypatch):
+    import hashlib
+
+    blobs = _image_storage(monkeypatch)
+    group_id = shared_group(alice, bob)
+    name = hashlib.sha256(PNG).hexdigest() + ".png"
+    url = f"/groups/{group_id}/images/{name}"
+
+    put = alice.put(url, files={"content": ("a.png", PNG, "image/png")})
+    assert put.status_code == 204, put.text
+    assert blobs == {f"images/{group_id}/{name}": PNG}
+    assert alice.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code == 204
+
+    got = bob.get(url)
+    assert got.status_code == 200
+    assert got.content == PNG
+    assert got.headers["content-type"] == "image/png"
+    assert carol.get(url).status_code in (403, 404)
+    assert carol.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code in (403, 404)
+
+
+def test_only_matching_pictures_are_taken(alice, monkeypatch):
+    import hashlib
+
+    _image_storage(monkeypatch)
+    group_id = shared_group(alice)
+    digest = hashlib.sha256(PNG).hexdigest()
+
+    def put(name, body):
+        return alice.put(f"/groups/{group_id}/images/{name}", files={"content": ("x", body, "image/png")})
+
+    assert put(f"{digest}.pdf", PNG).status_code == 400
+    assert put(f"{digest}.gif", PNG).status_code == 400
+    assert put(f"{'0' * 64}.png", PNG).status_code == 400
+    pdf = b"%PDF-1.4"
+    assert put(f"{hashlib.sha256(pdf).hexdigest()}.png", pdf).status_code == 400
+    assert alice.get(f"/groups/{group_id}/images/{'1' * 64}.png").status_code == 404
+
+
+def test_area_comments_are_kept(alice):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    created = alice.post(
+        f"/groups/{group_id}/files/{file['id']}/notes",
+        json={
+            "client_id": "area-comment-1",
+            "kind": "area",
+            "page": 2,
+            "geometry": [QUAD],
+            "quote": "Figure 3",
+            "body": "This plot ![](image:" + "a" * 64 + ".png)",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["kind"] == "area"

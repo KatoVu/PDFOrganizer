@@ -130,16 +130,14 @@ def add_note_annotations() -> None:
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))
-        has_check = connection.execute(
-            text("SELECT 1 FROM pg_constraint WHERE conname = 'ck_notes_kind'")
-        ).first()
-        if not has_check:
-            connection.execute(
-                text(
-                    "ALTER TABLE notes ADD CONSTRAINT ck_notes_kind "
-                    "CHECK (kind IN ('note', 'highlight', 'underline', 'ink'))"
-                )
+        # Dropped and re-added so a database from before "area" accepts it.
+        connection.execute(text("ALTER TABLE notes DROP CONSTRAINT IF EXISTS ck_notes_kind"))
+        connection.execute(
+            text(
+                "ALTER TABLE notes ADD CONSTRAINT ck_notes_kind "
+                "CHECK (kind IN ('note', 'highlight', 'underline', 'ink', 'area'))"
             )
+        )
 
 
 def main() -> int:

@@ -369,7 +369,7 @@ class Note(Base):
         Index("ix_notes_file_rev", "group_file_id", "rev"),
         UniqueConstraint("group_id", "client_id", name="uq_notes_group_client"),
         CheckConstraint(
-            "kind IN ('note', 'highlight', 'underline', 'ink')", name="ck_notes_kind"
+            "kind IN ('note', 'highlight', 'underline', 'ink', 'area')", name="ck_notes_kind"
         ),
     )
 
@@ -404,6 +404,30 @@ class AiOutput(Base):
 
     __table_args__ = (
         UniqueConstraint("group_file_id", "kind", name="uq_ai_outputs_listing_kind"),
+    )
+
+
+class NoteImage(Base):
+    """A picture attached to a comment, stored under its content hash.
+
+    Comments refer to it as ``image:<name>`` in their Markdown, so the name is
+    ``<sha256>.<ext>`` and the same picture is stored once per group.
+    """
+
+    __tablename__ = "note_images"
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    b2_file_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    b2_file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    uploaded_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 

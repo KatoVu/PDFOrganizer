@@ -35,6 +35,7 @@ from ..models import (
     Group,
     GroupFile,
     GroupMember,
+    NoteImage,
     User,
     new_share_code,
     normalize_share_code,
@@ -148,7 +149,12 @@ def _purge_group(db: Session, group_id: int) -> None:
                 file.b2_file_name or object_name_for(file.content_hash),
             )
 
-    # Cascades remove memberships, group_files, tags and notes.
+    for image in db.execute(
+        select(NoteImage).where(NoteImage.group_id == group_id)
+    ).scalars():
+        storage.delete(image.b2_file_id, image.b2_file_name)
+
+    # Cascades remove memberships, group_files, tags, notes and note images.
     db.execute(delete(Group).where(Group.id == group_id))
     for file in orphans:
         db.delete(file)
