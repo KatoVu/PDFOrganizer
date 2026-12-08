@@ -96,9 +96,9 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
 
     auto* summaryHead = new QHBoxLayout;
     summaryHead->addWidget(heading(tr("Summary"), content));
-    auto* shared = new QLabel(tr("shared with the group"), content);
-    shared->setObjectName(QStringLiteral("threadMeta"));
-    summaryHead->addWidget(shared);
+    m_summaryScope = new QLabel(content);
+    m_summaryScope->setObjectName(QStringLiteral("threadMeta"));
+    summaryHead->addWidget(m_summaryScope);
     summaryHead->addStretch();
     m_summaryButton = actionButton(tr("Summarize"), content);
     summaryHead->addWidget(m_summaryButton);
@@ -113,6 +113,9 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     m_summaryError->setWordWrap(true);
     m_summaryError->hide();
     layout->addWidget(m_summaryError);
+    m_summaryOffer = new QVBoxLayout;
+    m_summaryOffer->setContentsMargins(0, 0, 0, 0);
+    layout->addLayout(m_summaryOffer);
 
     auto* divider = new QFrame(content);
     divider->setObjectName(QStringLiteral("askDivider"));
@@ -133,7 +136,8 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     m_clearButton->setToolTip(tr("Forget this conversation"));
     questionsHead->addWidget(m_clearButton);
     layout->addLayout(questionsHead);
-    m_emptyHint = new QLabel(tr("Select a passage and choose Explain, or ask anything about the paper below."),
+    m_emptyHint = new QLabel(tr("Select a passage and choose Explain or Ask. Only that passage and its page "
+                                "are sent. Or ask anything about the whole paper below."),
                              content);
     m_emptyHint->setObjectName(QStringLiteral("threadMeta"));
     m_emptyHint->setWordWrap(true);
@@ -151,6 +155,23 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
     auto* composerLayout = new QVBoxLayout(composer);
     composerLayout->setContentsMargins(10, 8, 10, 10);
     composerLayout->setSpacing(6);
+    m_focusChip = new QFrame(composer);
+    m_focusChip->setObjectName(QStringLiteral("askFocus"));
+    auto* chipLayout = new QHBoxLayout(m_focusChip);
+    chipLayout->setContentsMargins(8, 4, 2, 4);
+    chipLayout->setSpacing(4);
+    m_focusQuote = new QLabel(m_focusChip);
+    m_focusQuote->setObjectName(QStringLiteral("askFocusQuote"));
+    m_focusQuote->setWordWrap(true);
+    chipLayout->addWidget(m_focusQuote, 1);
+    auto* unfocus = new QPushButton(QStringLiteral("×"), m_focusChip);
+    unfocus->setObjectName(QStringLiteral("threadAction"));
+    unfocus->setToolTip(tr("Ask about the whole paper instead"));
+    unfocus->setCursor(Qt::PointingHandCursor);
+    chipLayout->addWidget(unfocus, 0, Qt::AlignTop);
+    connect(unfocus, &QPushButton::clicked, this, &AskPanel::clearFocus);
+    m_focusChip->hide();
+    composerLayout->addWidget(m_focusChip);
     m_input = new QPlainTextEdit(composer);
     m_input->setObjectName(QStringLiteral("threadEditor"));
     m_input->setPlaceholderText(tr("Ask about this paper…"));
@@ -190,16 +211,22 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
             addQuestion(line.text);
         } else {
             m_turns.append({line.role, line.text});
-            addAnswer(line.text, {});
+            addAnswer(line.text, {}, false);
         }
     }
     if (m_summary->text().isEmpty())
         showSummary({});
 
-    pane->addDrawerTab(this, tr("Ask"));
+    pane->addSurface(this, ReaderPane::SurfaceKind::Side, ReaderStyle::Icon::Sparkle, tr("Ask AI"),
+                     QKeySequence(Qt::Key_A));
     pane->addPopoverAction(ReaderPane::ExplainSlot, tr("Explain"), [this] {
         PageView* view = m_pane->view();
         explain(view->selectedText(), view->selectionPage(), view->selectionShapes());
+        view->clearSelection();
+    });
+    pane->addPopoverAction(ReaderPane::AskSlot, tr("Ask AI"), [this] {
+        PageView* view = m_pane->view();
+        askAbout(view->selectedText(), view->selectionPage(), view->selectionShapes());
         view->clearSelection();
     });
     refreshState();
@@ -207,20 +234,24 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, ApiClient* api, Dat
 
 bool AskPanel::available() const
 {
-    return m_api->isAuthenticated() && m_store->targetFor(m_uuid).isValid() && m_configured != 0;
+    return m_api->isAuthenticated() && m_configured != 0;
+}
+
+bool AskPanel::shared() const
+{
+    return m_store->targetFor(m_uuid).isValid();
 }
 
 void AskPanel::refreshState()
 {
     QString notice;
     if (!m_api->isAuthenticated())
-        notice = tr("Sign in to ask about this paper.");
-    else if (!m_store->targetFor(m_uuid).isValid())
-        notice = tr("Add this paper to a group to ask about it. AI help works on papers your group shares.");
+        notice = tr("Sign in to ask about this paper. AI help runs on your PDF Organizer server.");
     else if (m_configured == 0)
         notice = tr("AI help is off on this server. Whoever runs it can turn it on with a Gemini API key.");
     m_notice->setText(notice);
     m_notice->setVisible(!notice.isEmpty());
+    m_summaryScope->setText(shared() ? tr("shared with the group") : tr("kept on this computer"));
 
     const bool ready = notice.isEmpty() && !m_busy;
     m_composer->setVisible(notice.isEmpty());
@@ -278,8 +309,9 @@ void AskPanel::showSummary(const QString& text)
 {
     if (text.isEmpty()) {
         m_summary->setTextFormat(Qt::PlainText);
-        m_summary->setText(tr("No summary yet. One summary is written for the whole group, "
-                              "from this paper's text."));
+        m_summary->setText(shared() ? tr("No summary yet. One summary is written for the whole group, "
+                                         "from this paper's text.")
+                                    : tr("No summary yet. It is written from this paper's text."));
         m_summary->setProperty("placeholder", true);
         m_summaryButton->setText(tr("Summarize"));
     } else {
@@ -296,7 +328,7 @@ void AskPanel::showSummary(const QString& text)
 void AskPanel::summarize()
 {
     const AnnotationStore::Target target = m_store->targetFor(m_uuid);
-    if (!available() || !target.isValid() || m_busy)
+    if (!available() || m_busy)
         return;
     const bool refresh = !m_summary->property("placeholder").toBool();
     m_busy = true;
@@ -323,6 +355,12 @@ void AskPanel::summarize()
                 self->showSummary(answer.text);
                 self->m_db->clearAiLines(self->m_uuid, QStringLiteral("summary"));
                 self->m_db->addAiLine(self->m_uuid, {QStringLiteral("summary"), QStringLiteral("model"), answer.text, {}});
+                while (QLayoutItem* item = self->m_summaryOffer->takeAt(0)) {
+                    delete item->widget();
+                    delete item;
+                }
+                self->m_summaryOffer->addWidget(
+                    self->offerComment(answer.text, {}, nullptr, self->m_scroll->widget()));
                 self->refreshState();
             },
             [self, refresh](const ApiError& error) {
@@ -341,7 +379,7 @@ void AskPanel::summarize()
 
 void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF>& shapes)
 {
-    m_pane->showDrawerTab(this);
+    m_pane->showSurface(this);
     if (selection.trimmed().isEmpty() || !available() || m_busy)
         return;
     const AnnotationStore::Target target = m_store->targetFor(m_uuid);
@@ -359,6 +397,26 @@ void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF
          });
 }
 
+void AskPanel::askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes)
+{
+    m_pane->showSurface(this);
+    if (selection.trimmed().isEmpty())
+        return;
+    m_focus = {page, shapes, selection.left(5000)};
+    m_focusStart = m_turns.size();
+    m_focusQuote->setText(tr("About “%1”").arg(clip(selection, 140)));
+    m_focusChip->show();
+    m_input->setPlaceholderText(tr("Ask about this passage…"));
+    m_input->setFocus();
+}
+
+void AskPanel::clearFocus()
+{
+    m_focus = {};
+    m_focusChip->hide();
+    m_input->setPlaceholderText(tr("Ask about this paper…"));
+}
+
 void AskPanel::ask()
 {
     const QString question = m_input->toPlainText().trimmed();
@@ -367,7 +425,25 @@ void AskPanel::ask()
     const AnnotationStore::Target target = m_store->targetFor(m_uuid);
     m_input->clear();
     QPointer<AskPanel> self(this);
-    send(question, question, {}, [self, target, question](auto onOk, auto onError) {
+    const Anchor focus = m_focus;
+    if (!focus.quote.isEmpty()) {
+        QString around;
+        if (QPdfDocument* doc = m_pane->document(); doc && focus.page >= 0 && focus.page < doc->pageCount())
+            around = doc->getAllText(focus.page).text().left(20'000);
+        const QString shown = QStringLiteral("“%1”\n%2").arg(clip(focus.quote, 90), question);
+        QJsonArray messages = recentTurns(m_focusStart);
+        messages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                    {QStringLiteral("text"), question}});
+        Anchor anchor = focus;
+        anchor.asked = question;
+        send(shown, question, anchor, [self, target, messages, around, focus](auto onOk, auto onError) {
+            self->m_api->askPaper(
+                target.groupId, target.remoteFileId, messages, around, focus.quote,
+                [onOk](const ApiAiAnswer& answer) { onOk(answer.text); }, onError);
+        });
+        return;
+    }
+    send(question, question, {-1, {}, {}, question}, [self, target, question](auto onOk, auto onError) {
         self->withPaperText([self, target, question, onOk, onError](const QString& text) {
             if (!self)
                 return;
@@ -375,7 +451,7 @@ void AskPanel::ask()
             messages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
                                         {QStringLiteral("text"), question}});
             self->m_api->askPaper(
-                target.groupId, target.remoteFileId, messages, text,
+                target.groupId, target.remoteFileId, messages, text, {},
                 [onOk](const ApiAiAnswer& answer) { onOk(answer.text); }, onError);
         });
     });
@@ -401,7 +477,7 @@ void AskPanel::send(
             self->m_turns.append({QStringLiteral("model"), answer});
             self->m_db->addAiLine(self->m_uuid, {QStringLiteral("chat"), QStringLiteral("user"), shown, {}});
             self->m_db->addAiLine(self->m_uuid, {QStringLiteral("chat"), QStringLiteral("model"), answer, {}});
-            self->addAnswer(answer, anchor);
+            self->addAnswer(answer, anchor, true);
             self->refreshState();
         },
         [self, waiting, question, anchor](const ApiError& error) {
@@ -415,10 +491,10 @@ void AskPanel::send(
         });
 }
 
-QJsonArray AskPanel::recentTurns() const
+QJsonArray AskPanel::recentTurns(qsizetype from) const
 {
     QJsonArray messages;
-    qsizetype start = qMax<qsizetype>(0, m_turns.size() - kTurnsSent);
+    qsizetype start = qMax<qsizetype>(from, m_turns.size() - kTurnsSent);
     if (start < m_turns.size() && m_turns[start].first != QLatin1String("user"))
         ++start;
     for (qsizetype i = start; i < m_turns.size(); ++i)
@@ -459,7 +535,7 @@ void AskPanel::addQuestion(const QString& text)
     QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
 }
 
-void AskPanel::addAnswer(const QString& text, const Anchor& anchor)
+void AskPanel::addAnswer(const QString& text, const Anchor& anchor, bool fresh)
 {
     auto* bubble = new QFrame(m_scroll->widget());
     bubble->setObjectName(QStringLiteral("askAnswer"));
@@ -478,31 +554,86 @@ void AskPanel::addAnswer(const QString& text, const Anchor& anchor)
     auto* actions = new QHBoxLayout;
     actions->setSpacing(2);
     auto* copy = actionButton(tr("Copy"), bubble);
-    auto* save = actionButton(anchor.page >= 0 ? tr("Save to the passage") : tr("Save to Threads"), bubble);
-    save->setToolTip(tr("Post this answer as a comment the group can see"));
+    auto* leave = actionButton(tr("Leave as comment"), bubble);
+    leave->setToolTip(shared() ? tr("Post this answer as a comment the group can read, marked as written by AI")
+                               : tr("Keep this answer as a comment on the paper, marked as written by AI"));
     actions->addStretch();
     actions->addWidget(copy);
-    actions->addWidget(save);
+    actions->addWidget(leave);
     layout->addLayout(actions);
+    if (fresh) {
+        leave->hide();
+        layout->addWidget(offerComment(text, anchor, leave, bubble));
+    }
     m_conversation->addWidget(bubble);
 
     connect(copy, &QPushButton::clicked, this, [text] { QApplication::clipboard()->setText(text); });
-    connect(save, &QPushButton::clicked, this, [this, save, text, anchor] {
-        Annotation note;
-        note.fileUuid = m_uuid;
-        note.body = (tr("From Gemini:") + QStringLiteral("\n\n") + text).left(19'000);
-        if (anchor.page >= 0 && !anchor.shapes.isEmpty()) {
-            note.kind = QStringLiteral("highlight");
-            note.page = anchor.page;
-            note.geometry = anchor.shapes;
-            note.quote = anchor.quote;
-        }
-        if (!m_store->create(note).isEmpty()) {
-            save->setText(tr("Saved"));
-            save->setEnabled(false);
+    connect(leave, &QPushButton::clicked, this, [this, leave, text, anchor] {
+        if (leaveComment(text, anchor)) {
+            leave->setText(tr("Left as a comment"));
+            leave->setEnabled(false);
         }
     });
     QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
+}
+
+QWidget* AskPanel::offerComment(const QString& text, const Anchor& anchor, QPushButton* leave, QWidget* parent)
+{
+    auto* offer = new QFrame(parent);
+    offer->setObjectName(QStringLiteral("askOffer"));
+    auto* layout = new QHBoxLayout(offer);
+    layout->setContentsMargins(8, 6, 4, 6);
+    layout->setSpacing(4);
+    auto* question = new QLabel(shared() ? tr("Leave this for the group as a comment?")
+                                         : tr("Keep this as a comment on the paper?"),
+                                offer);
+    question->setObjectName(QStringLiteral("askOfferText"));
+    question->setWordWrap(true);
+    layout->addWidget(question, 1);
+    auto* yes = actionButton(tr("Leave comment"), offer);
+    auto* no = actionButton(tr("Not now"), offer);
+    layout->addWidget(yes);
+    layout->addWidget(no);
+    QPointer<QPushButton> later(leave);
+    connect(yes, &QPushButton::clicked, this, [this, offer, question, yes, no, later, text, anchor] {
+        if (!leaveComment(text, anchor))
+            return;
+        question->setText(shared() ? tr("Left as a comment for the group.") : tr("Kept as a comment on the paper."));
+        yes->hide();
+        no->hide();
+        if (later) {
+            later->setText(tr("Left as a comment"));
+            later->setEnabled(false);
+            later->show();
+        }
+        QTimer::singleShot(4000, offer, &QWidget::hide);
+    });
+    connect(no, &QPushButton::clicked, this, [offer, later] {
+        offer->hide();
+        if (later)
+            later->show();
+    });
+    return offer;
+}
+
+bool AskPanel::leaveComment(const QString& text, const Anchor& anchor)
+{
+    Annotation note;
+    note.fileUuid = m_uuid;
+    note.ai = true;
+    note.body = (anchor.asked.isEmpty() ? text : tr("**Asked:** %1").arg(anchor.asked) + QStringLiteral("\n\n") + text)
+                    .left(19'000);
+    if (anchor.page >= 0 && !anchor.shapes.isEmpty()) {
+        note.kind = QStringLiteral("highlight");
+        note.page = anchor.page;
+        note.geometry = anchor.shapes;
+        note.quote = anchor.quote;
+    }
+    if (m_store->create(note).isEmpty())
+        return false;
+    m_pane->showToast(tr("Left as a comment. %1 takes it back.")
+                          .arg(QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText)));
+    return true;
 }
 
 QLabel* AskPanel::addPending()

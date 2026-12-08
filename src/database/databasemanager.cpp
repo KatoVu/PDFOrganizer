@@ -286,6 +286,11 @@ bool DatabaseManager::createSchema()
         }
     }
 
+    if (!m_db.record(QStringLiteral("annotations")).contains(QStringLiteral("ai"))
+        && !q.exec(QStringLiteral("ALTER TABLE annotations ADD COLUMN ai BOOLEAN NOT NULL DEFAULT 0"))) {
+        qWarning() << "Could not add annotations.ai:" << q.lastError().text();
+    }
+
     // Page text for library search, by content so copies share one entry.
     // FTS5 when this SQLite has it; a plain table searched with LIKE if not.
     q.exec(QStringLiteral(
@@ -1181,13 +1186,14 @@ Annotation annotationFrom(const QSqlQuery& q)
     a.createdAt      = QDateTime::fromString(q.value(17).toString(), Qt::ISODateWithMs);
     a.updatedAt      = QDateTime::fromString(q.value(18).toString(), Qt::ISODateWithMs);
     a.sync           = Annotation::syncFromName(q.value(19).toString());
+    a.ai             = q.value(20).toBool();
     return a;
 }
 
 const QString kAnnotationColumns = QStringLiteral(
     "client_id, server_id, file_uuid, parent_client_id, parent_server_id, kind, page, geometry, quote, "
     "color, body, author_id, author_name, version, rev, resolved, anchor_current, created_at, updated_at, "
-    "sync_state");
+    "sync_state, ai");
 
 }
 
@@ -1195,7 +1201,7 @@ bool DatabaseManager::saveAnnotation(const Annotation& a)
 {
     QSqlQuery q(m_db);
     q.prepare(QStringLiteral("INSERT OR REPLACE INTO annotations (%1) VALUES "
-                             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                   .arg(kAnnotationColumns));
     q.addBindValue(a.clientId);
     q.addBindValue(a.serverId);
@@ -1219,6 +1225,7 @@ bool DatabaseManager::saveAnnotation(const Annotation& a)
     q.addBindValue(a.createdAt.toUTC().toString(Qt::ISODateWithMs));
     q.addBindValue(a.updatedAt.toUTC().toString(Qt::ISODateWithMs));
     q.addBindValue(Annotation::syncName(a.sync));
+    q.addBindValue(a.ai);
     if (!q.exec()) {
         qWarning() << "saveAnnotation failed:" << q.lastError().text();
         return false;

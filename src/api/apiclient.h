@@ -179,13 +179,15 @@ public:
     void aiStatus(Handler<bool> onOk, ErrorHandler onError = {});
     /// The group's summary of a file; not_found when none was written yet.
     void aiSummary(int groupId, int fileId, Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+    /// A @p groupId below 0 asks about a paper in no group; the server keeps nothing then.
     void summarize(int groupId, int fileId, const QString& paperText, bool refresh,
                    Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
     void explain(int groupId, int fileId, const QString& selection, const QString& context,
                  Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
-    /// @p messages alternate user/model and end with the user's question.
+    /// @p messages alternate user/model and end with the user's question. With a
+    /// @p passage, the questions are about it and @p paperText is only the text around it.
     void askPaper(int groupId, int fileId, const QJsonArray& messages, const QString& paperText,
-                  Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
+                  const QString& passage, Handler<ApiAiAnswer> onOk, ErrorHandler onError = {});
 
     // ── Paper details and references ──────────────────────────────────────────
     /// The group's details for a file; not_found when nobody looked it up yet.

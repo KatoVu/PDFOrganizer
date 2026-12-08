@@ -28,7 +28,8 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
     , m_avatars(new QWidget)
 {
     PageView* view = pane->view();
-    pane->addDrawerTab(m_panel, tr("Threads"));
+    pane->addSurface(m_panel, ReaderPane::SurfaceKind::Side, ReaderStyle::Icon::Comments, tr("Comments"),
+                    QKeySequence(Qt::Key_BracketRight));
 
     auto* avatarLayout = new QHBoxLayout(m_avatars);
     avatarLayout->setContentsMargins(0, 0, 6, 0);
@@ -60,7 +61,7 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
             });
     connect(view, &PageView::notePlaced, this, [this](int page, QPointF position) {
         m_panel->openComposer({page, QStringLiteral("note"), {QPolygonF{position}}, {}});
-        m_pane->showDrawerTab(m_panel);
+        m_pane->showSurface(m_panel);
     });
     connect(view, &PageView::markActivated, this, [this](const QString& id) { activate(id, false); });
     connect(view, &PageView::markErased, this, [this](const QString& id) {
@@ -233,7 +234,7 @@ void AnnotationLayer::refresh()
 void AnnotationLayer::activate(const QString& id, bool reveal)
 {
     m_panel->focusThread(id);
-    m_pane->showDrawerTab(m_panel);
+    m_pane->showSurface(m_panel);
     m_pane->view()->setFocusedMark(id);
     if (reveal)
         m_pane->view()->revealMark(id);
@@ -260,7 +261,7 @@ void AnnotationLayer::commentOnSelection()
     m_panel->openComposer({view->selectionPage(), QStringLiteral("highlight"), view->selectionShapes(),
                            view->selectedText()});
     view->clearSelection();
-    m_pane->showDrawerTab(m_panel);
+    m_pane->showSurface(m_panel);
 }
 
 void AnnotationLayer::showViewers(int groupId, int fileId, const QList<ApiViewer>& viewers)

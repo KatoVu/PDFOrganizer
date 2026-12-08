@@ -304,6 +304,8 @@ void AnnotationStore::pushNext(const QString& fileUuid, Target target, QStringLi
         }
         if (!a.color.isEmpty())
             payload.insert(QStringLiteral("color"), a.color);
+        if (a.ai)
+            payload.insert(QStringLiteral("ai"), true);
         if (a.isReply()) {
             const int parentId = a.parentServerId >= 0 ? a.parentServerId : get(a.parentClientId).serverId;
             if (parentId < 0) {
@@ -422,6 +424,7 @@ void AnnotationStore::store(const QString& fileUuid, const ApiNote& note, const 
         a.serverId = note.id;
         a.resolved = note.resolved;
         a.anchorCurrent = note.anchorCurrent;
+        a.ai = note.ai;
         m_db->saveAnnotation(a);
         return;
     }

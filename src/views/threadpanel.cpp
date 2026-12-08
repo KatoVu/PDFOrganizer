@@ -418,6 +418,13 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
     time->setToolTip(QLocale().toString(entry.createdAt.toLocalTime(), QLocale::LongFormat));
     head->addWidget(dot);
     head->addWidget(name);
+    if (entry.ai) {
+        auto* badge = new QLabel(tr("AI"), box);
+        badge->setObjectName(QStringLiteral("threadAiBadge"));
+        badge->setToolTip(tr("Written by the AI. %1 chose to leave it here.")
+                              .arg(entry.authorName.isEmpty() ? tr("You") : entry.authorName));
+        head->addWidget(badge);
+    }
     head->addWidget(time);
     if (entry.isPending()) {
         auto* pending = new QLabel(tr("not sent yet"), box);
@@ -510,7 +517,9 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
         });
         QTimer::singleShot(0, edit, [edit] { edit->setFocus(); });
     } else if (!entry.body.isEmpty()) {
-        auto* body = new QLabel(entry.body, box);
+        auto* body = new QLabel(box);
+        body->setTextFormat(entry.ai ? Qt::MarkdownText : Qt::PlainText);
+        body->setText(entry.body);
         body->setObjectName(QStringLiteral("threadBody"));
         body->setWordWrap(true);
         body->setTextInteractionFlags(Qt::TextSelectableByMouse);

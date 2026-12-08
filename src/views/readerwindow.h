@@ -1,5 +1,7 @@
 #pragma once
+#include <QHash>
 #include <QMainWindow>
+#include <QPointer>
 
 class DatabaseManager;
 class QTabWidget;
@@ -29,8 +31,11 @@ private:
     void closeTab(int index);
     void updateTitle();
     void applyFocusMode(bool on);
+    void showToolTab(ReaderPane* owner, QWidget* page, const QString& name);
+    ReaderPane* paneAt(int index) const;
 
     DatabaseManager* m_db;
     QTabWidget*      m_tabs;
     bool             m_focusFullScreen = false;
+    QHash<QWidget*, QPointer<ReaderPane>> m_toolOwners;   ///< tabs a paper opened, such as its citations
 };

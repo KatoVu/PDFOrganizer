@@ -24,6 +24,7 @@
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
@@ -109,23 +110,10 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
 
     m_splitter->addWidget(buildLeftDrawer());
     m_splitter->addWidget(m_center);
-    m_rightDrawer = new QTabWidget(m_splitter);
-    m_rightDrawer->setObjectName(QStringLiteral("readerDrawer"));
-    m_rightDrawer->setDocumentMode(true);
-    m_rightDrawer->setMinimumWidth(280);
-    m_splitter->addWidget(m_rightDrawer);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setStretchFactor(2, 0);
     m_leftDrawer->hide();
-    m_rightDrawer->hide();
     layout->addWidget(m_splitter, 1);
-
-    const QByteArray splitterState = QSettings().value(QStringLiteral("reader/splitter")).toByteArray();
-    if (!splitterState.isEmpty())
-        m_splitter->restoreState(splitterState);
-    m_leftDrawer->hide();
-    m_rightDrawer->hide();
     connect(m_splitter, &QSplitter::splitterMoved, this, &ReaderPane::saveSplitter);
 
     buildPill(m_center);
@@ -296,14 +284,11 @@ QWidget* ReaderPane::buildStrip()
     // The keys are listed for discovery; the pane's own shortcuts handle them.
     for (QAction* action : menu->actions())
         action->setShortcutContext(Qt::WidgetShortcut);
+    m_surfaceButtons = new QHBoxLayout;
+    m_surfaceButtons->setSpacing(2);
+    layout->addLayout(m_surfaceButtons);
     more->setMenu(menu);
     layout->addWidget(more);
-
-    m_rightToggle = iconButton(Icon::PanelRight, tr("Side panel  ]"), QStringLiteral("readerStripButton"), m_strip);
-    m_rightToggle->setCheckable(true);
-    m_rightToggle->hide();
-    connect(m_rightToggle, &QToolButton::clicked, this, &ReaderPane::toggleRightDrawer);
-    layout->addWidget(m_rightToggle);
     return m_strip;
 }
 
@@ -660,7 +645,6 @@ void ReaderPane::installShortcuts()
     bind(QKeySequence(Qt::Key_Question), [this] { showShortcuts(); });
     bind(QKeySequence::HelpContents, [this] { showShortcuts(); });
     bind(QKeySequence(Qt::Key_BracketLeft), [this] { toggleLeftDrawer(); });
-    bind(QKeySequence(Qt::Key_BracketRight), [this] { toggleRightDrawer(); });
     bind(QKeySequence(Qt::Key_F), [this] { setFocusMode(!m_focusMode); });
     bind(QKeySequence::ZoomIn, [this] { m_view->zoomBy(1.2); });
     bind(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomBy(1.2); });
@@ -696,10 +680,12 @@ void ReaderPane::setFocusMode(bool on)
     m_strip->setVisible(!on);
     if (on) {
         m_leftDrawer->hide();
-        m_rightDrawer->hide();
+        for (const Surface& surface : std::as_const(m_surfaces)) {
+            if (surface.kind == SurfaceKind::Side)
+                setSideVisible(surface, false);
+        }
     }
     m_leftToggle->setChecked(m_leftDrawer->isVisible());
-    m_rightToggle->setChecked(m_rightDrawer->isVisible());
     m_view->setFocus();
     emit focusModeChanged(on);
 }
@@ -711,32 +697,148 @@ void ReaderPane::toggleLeftDrawer()
     requestVisibleThumbnails();
 }
 
-void ReaderPane::toggleRightDrawer()
+void ReaderPane::addSurface(QWidget* widget, SurfaceKind kind, Icon icon, const QString& name,
+                            const QKeySequence& key)
 {
-    if (m_rightDrawer->count() == 0)
+    Surface surface{widget, kind, nullptr, nullptr, name};
+    const QString keyText = key.isEmpty() ? QString() : QStringLiteral("  ") + key.toString(QKeySequence::NativeText);
+    surface.button = iconButton(icon, name + keyText, QStringLiteral("readerStripButton"), m_strip);
+    surface.button->setCheckable(kind == SurfaceKind::Side);
+    m_surfaceButtons->insertWidget(0, surface.button);
+
+    if (kind == SurfaceKind::Side) {
+        auto* host = new QFrame(m_splitter);
+        host->setObjectName(QStringLiteral("readerSide"));
+        host->setMinimumWidth(260);
+        auto* layout = new QVBoxLayout(host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        auto* header = new QWidget(host);
+        header->setObjectName(QStringLiteral("readerSideHeader"));
+        auto* headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(12, 6, 6, 6);
+        auto* title = new QLabel(name, header);
+        title->setObjectName(QStringLiteral("readerSideTitle"));
+        headerLayout->addWidget(title);
+        headerLayout->addStretch();
+        QToolButton* close = iconButton(Icon::Close, tr("Close"), QStringLiteral("readerStripButton"), header);
+        close->setIconSize(QSize(14, 14));
+        headerLayout->addWidget(close);
+        layout->addWidget(header);
+        layout->addWidget(widget, 1);
+        m_splitter->addWidget(host);
+        m_splitter->setStretchFactor(m_splitter->indexOf(host), 0);
+        host->hide();
+        surface.host = host;
+        connect(close, &QToolButton::clicked, this, [this, widget] { toggleSurface(widget); });
+    } else if (kind == SurfaceKind::Popover) {
+        auto* host = new QFrame(this, Qt::Popup);
+        host->setObjectName(QStringLiteral("readerSurfacePopover"));
+        host->setAttribute(Qt::WA_StyledBackground);
+        auto* layout = new QVBoxLayout(host);
+        layout->setContentsMargins(0, 4, 0, 4);
+        layout->addWidget(widget);
+        surface.host = host;
+        // The card grows to fit details that arrive after it opens.
+        if (auto* scroll = widget->findChild<QScrollArea*>(); scroll && scroll->widget())
+            scroll->widget()->installEventFilter(this);
+    } else {
+        widget->hide();
+        widget->setParent(this);
+    }
+    m_surfaces << surface;
+    connect(surface.button, &QToolButton::clicked, this, [this, widget] { toggleSurface(widget); });
+    if (!key.isEmpty()) {
+        auto* shortcut = new QShortcut(key, this);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, widget] { toggleSurface(widget); });
+    }
+}
+
+ReaderPane::Surface* ReaderPane::surfaceFor(QWidget* widget)
+{
+    for (Surface& surface : m_surfaces) {
+        if (surface.widget == widget)
+            return &surface;
+    }
+    return nullptr;
+}
+
+void ReaderPane::setSideVisible(const Surface& surface, bool visible)
+{
+    surface.button->setChecked(visible);
+    if (surface.host->isVisible() == visible)
         return;
-    m_rightDrawer->setVisible(!m_rightDrawer->isVisible());
-    m_rightToggle->setChecked(m_rightDrawer->isVisible());
+    surface.host->setVisible(visible);
+    if (!visible)
+        return;
+    QList<int> sizes = m_splitter->sizes();
+    const int index = m_splitter->indexOf(surface.host);
+    const int centerIndex = m_splitter->indexOf(m_center);
+    const int want = QSettings().value(QStringLiteral("reader/side/") + surface.name, 340).toInt();
+    if (sizes[index] < want && sizes[centerIndex] > want + 360) {
+        sizes[centerIndex] -= want - sizes[index];
+        sizes[index] = want;
+        m_splitter->setSizes(sizes);
+    }
 }
 
-void ReaderPane::addDrawerTab(QWidget* page, const QString& label)
+void ReaderPane::showSurface(QWidget* widget)
 {
-    m_rightDrawer->addTab(page, label);
-    m_rightToggle->show();
-}
-
-void ReaderPane::showDrawerTab(QWidget* page)
-{
-    m_rightDrawer->setCurrentWidget(page);
-    m_rightDrawer->show();
-    m_rightToggle->setChecked(true);
-    if (m_focusMode)
+    Surface* surface = surfaceFor(widget);
+    if (!surface)
+        return;
+    if (m_focusMode && surface->kind != SurfaceKind::Tab)
         setFocusMode(false);
+    switch (surface->kind) {
+    case SurfaceKind::Side:
+        setSideVisible(*surface, true);
+        break;
+    case SurfaceKind::Popover:
+        fitPopover(*surface);
+        surface->host->show();
+        break;
+    case SurfaceKind::Tab:
+        emit tabRequested(widget, surface->name);
+        break;
+    }
+}
+
+void ReaderPane::fitPopover(const Surface& surface)
+{
+    const int width = 400;
+    QWidget* widget = surface.widget;
+    int content = widget->sizeHint().height();
+    if (auto* scroll = widget->findChild<QScrollArea*>(); scroll && scroll->widget()) {
+        QWidget* inner = scroll->widget();
+        const int innerHeight = inner->hasHeightForWidth() ? inner->heightForWidth(width - 2) : inner->sizeHint().height();
+        content = qMax(content, innerHeight + 16);
+    }
+    surface.host->resize(width, qBound(160, content + 8, qMax(160, qMin(560, height() - 90))));
+    QPoint at = surface.button->mapToGlobal(QPoint(surface.button->width(), surface.button->height() + 6));
+    at.rx() -= width;
+    surface.host->move(at);
+}
+
+void ReaderPane::toggleSurface(QWidget* widget)
+{
+    Surface* surface = surfaceFor(widget);
+    if (!surface)
+        return;
+    if (surface->kind == SurfaceKind::Side && surface->host->isVisible()) {
+        setSideVisible(*surface, false);
+        m_view->setFocus();
+    } else {
+        showSurface(widget);
+    }
 }
 
 void ReaderPane::saveSplitter()
 {
-    QSettings().setValue(QStringLiteral("reader/splitter"), m_splitter->saveState());
+    for (const Surface& surface : std::as_const(m_surfaces)) {
+        if (surface.kind == SurfaceKind::Side && surface.host->isVisible())
+            QSettings().setValue(QStringLiteral("reader/side/") + surface.name, surface.host->width());
+    }
 }
 
 void ReaderPane::updateZoomLabel()
@@ -814,7 +916,10 @@ void ReaderPane::showShortcuts()
             {QStringLiteral("%1+  %1−").arg(ctrl), tr("Zoom in, out")},
             {ctrl + QStringLiteral("0"), tr("Fit to width")},
             {QStringLiteral("["), tr("Contents and pages")},
-            {QStringLiteral("]"), tr("Side panel")},
+            {QStringLiteral("]"), tr("Comments")},
+            {QStringLiteral("A"), tr("Ask AI")},
+            {QStringLiteral("I"), tr("Paper details")},
+            {QStringLiteral("G"), tr("Citations")},
             {QStringLiteral("F"), tr("Focus mode")},
             {QKeySequence(QKeySequence::FullScreen).toString(QKeySequence::NativeText), tr("Full screen")},
         }));
@@ -873,6 +978,15 @@ bool ReaderPane::eventFilter(QObject* watched, QEvent* event)
             QTimer::singleShot(0, this, &ReaderPane::restorePosition);
         if (m_popover->isVisible())
             showPopover();
+    } else if (event->type() == QEvent::LayoutRequest) {
+        for (const Surface& surface : std::as_const(m_surfaces)) {
+            if (surface.kind == SurfaceKind::Popover && surface.host->isVisible()
+                && surface.widget->isAncestorOf(qobject_cast<QWidget*>(watched)))
+                QTimer::singleShot(0, this, [this, widget = surface.widget] {
+                    if (Surface* fresh = surfaceFor(widget))
+                        fitPopover(*fresh);
+                });
+        }
     } else if (watched == m_shortcuts && (event->type() == QEvent::KeyPress || event->type() == QEvent::MouseButtonPress)) {
         m_shortcuts->hide();
         return true;
