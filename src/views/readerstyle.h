@@ -26,6 +26,13 @@ enum class Icon {
     Info,
     Graph,
     Open,
+    List,
+    Grid,
+    Add,
+    Papers,
+    Clock,
+    Unread,
+    Tag,
 };
 
 QIcon icon(Icon which);

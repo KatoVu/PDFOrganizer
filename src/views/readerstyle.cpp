@@ -127,6 +127,39 @@ QPainterPath pathFor(Icon which)
         p.addPath(polyline({{3.5, 18.5}, {3.5, 5.5}, {9, 5.5}, {11, 7.5}, {18.5, 7.5}, {18.5, 10}}));
         p.addPath(polyline({{3.5, 18.5}, {6.5, 10.5}, {21, 10.5}, {18, 18.5}}, true));
         return p;
+    case Icon::List:
+        for (const qreal y : {6.5, 12.0, 17.5}) {
+            p.addEllipse(QPointF(5, y), 0.7, 0.7);
+            p.addPath(polyline({{9, y}, {20, y}}));
+        }
+        return p;
+    case Icon::Grid:
+        p.addRoundedRect(QRectF(4, 4, 6.5, 6.5), 1.5, 1.5);
+        p.addRoundedRect(QRectF(13.5, 4, 6.5, 6.5), 1.5, 1.5);
+        p.addRoundedRect(QRectF(4, 13.5, 6.5, 6.5), 1.5, 1.5);
+        p.addRoundedRect(QRectF(13.5, 13.5, 6.5, 6.5), 1.5, 1.5);
+        return p;
+    case Icon::Add:
+        p.addPath(polyline({{12, 5}, {12, 19}}));
+        p.addPath(polyline({{5, 12}, {19, 12}}));
+        return p;
+    case Icon::Papers:
+        p.addPath(polyline({{8, 3.5}, {15, 3.5}, {19, 7.5}, {19, 17.5}, {8, 17.5}}, true));
+        p.addPath(polyline({{15, 3.5}, {15, 7.5}, {19, 7.5}}));
+        p.addPath(polyline({{5, 7}, {5, 20.5}, {15.5, 20.5}}));
+        return p;
+    case Icon::Clock:
+        p.addEllipse(QPointF(12, 12), 8.5, 8.5);
+        p.addPath(polyline({{12, 7}, {12, 12}, {15.5, 14}}));
+        return p;
+    case Icon::Unread:
+        p.addPath(polyline({{6, 3.5}, {14, 3.5}, {18.5, 8}, {18.5, 20.5}, {6, 20.5}}, true));
+        p.addEllipse(QPointF(12.2, 13.5), 2.4, 2.4);
+        return p;
+    case Icon::Tag:
+        p.addPath(polyline({{3.5, 3.5}, {11.5, 3.5}, {20.5, 12.5}, {12.5, 20.5}, {3.5, 11.5}}, true));
+        p.addEllipse(QPointF(8, 8), 1.3, 1.3);
+        return p;
     }
     return p;
 }

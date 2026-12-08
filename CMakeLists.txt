@@ -41,7 +41,6 @@ set(SOURCES
     src/views/folderpanel.cpp
     src/views/listview.cpp
     src/views/gridview.cpp
-    src/views/recentview.cpp
     src/views/tagmanagerdialog.cpp
     src/views/settingsdialog.cpp
     src/views/logindialog.cpp
@@ -86,7 +85,6 @@ set(HEADERS
     src/views/folderpanel.h
     src/views/listview.h
     src/views/gridview.h
-    src/views/recentview.h
     src/views/tagmanagerdialog.h
     src/views/settingsdialog.h
     src/views/logindialog.h
@@ -236,7 +234,11 @@ if(BUILD_DB_TEST)
         src/database/databasemanager.h
         src/models/annotation.cpp
         src/models/pdffile.cpp
+        src/models/pdfmodel.cpp
+        src/models/pdfmodel.h
         src/utils/paperids.cpp
+        src/utils/searchfilterproxy.cpp
+        src/utils/searchfilterproxy.h
     )
     target_include_directories(database_test PRIVATE src)
     target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)

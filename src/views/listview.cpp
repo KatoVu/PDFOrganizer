@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QScrollBar>
 #include <QItemSelectionModel>
+#include <QSettings>
 
 ListView::ListView(PdfModel*         model,
                    SearchFilterProxy* proxy,
@@ -47,22 +48,51 @@ void ListView::buildUi()
     m_tableView->verticalHeader()->setVisible(false);
     m_tableView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-    // Row height
+    m_tableView->setObjectName(QStringLiteral("libraryTable"));
+    m_tableView->setWordWrap(false);
+    m_tableView->setTextElideMode(Qt::ElideMiddle);
     m_tableView->verticalHeader()->setDefaultSectionSize(ListDelegate::kRowHeight);
 
-    // Column widths
     QHeaderView* hdr = m_tableView->horizontalHeader();
     hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(PdfModel::ColFileName,   QHeaderView::Stretch);
-    hdr->setSectionResizeMode(PdfModel::ColFolder,     QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(PdfModel::ColTags,       QHeaderView::ResizeToContents);
-    hdr->setSectionResizeMode(PdfModel::ColLastOpened, QHeaderView::Fixed);
-    hdr->setSectionResizeMode(PdfModel::ColSize,       QHeaderView::Fixed);
+    hdr->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    hdr->setHighlightSections(false);
+    hdr->setSectionResizeMode(QHeaderView::Interactive);
+    hdr->setSectionResizeMode(PdfModel::ColFileName, QHeaderView::Stretch);
+    m_tableView->setColumnWidth(PdfModel::ColFolder,     140);
+    m_tableView->setColumnWidth(PdfModel::ColTags,       160);
     m_tableView->setColumnWidth(PdfModel::ColLastOpened, 130);
-    m_tableView->setColumnWidth(PdfModel::ColSize,       75);
-
-    // Sort by last opened descending by default
+    m_tableView->setColumnWidth(PdfModel::ColSize,       80);
+    // Tags already ride under each name, so their column is opt-in.
+    hdr->setSectionHidden(PdfModel::ColTags, true);
     m_tableView->sortByColumn(PdfModel::ColLastOpened, Qt::DescendingOrder);
+
+    const QByteArray saved = QSettings().value(QStringLiteral("library/columns")).toByteArray();
+    if (!saved.isEmpty() && hdr->restoreState(saved)) {
+        hdr->setSectionResizeMode(PdfModel::ColFileName, QHeaderView::Stretch);
+        hdr->setSectionHidden(PdfModel::ColFileName, false);
+        m_tableView->sortByColumn(hdr->sortIndicatorSection(), hdr->sortIndicatorOrder());
+    }
+    auto save = [this, hdr] { QSettings().setValue(QStringLiteral("library/columns"), hdr->saveState()); };
+    connect(hdr, &QHeaderView::sortIndicatorChanged, this, save);
+    connect(hdr, &QHeaderView::sectionResized, this, save);
+
+    hdr->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(hdr, &QHeaderView::customContextMenuRequested, this, [this, hdr, save](const QPoint& pos) {
+        QMenu menu(this);
+        for (int column = 0; column < PdfModel::ColCount; ++column) {
+            if (column == PdfModel::ColFileName)
+                continue;
+            QAction* act = menu.addAction(m_model->headerData(column, Qt::Horizontal).toString());
+            act->setCheckable(true);
+            act->setChecked(!hdr->isSectionHidden(column));
+            connect(act, &QAction::toggled, this, [hdr, column, save](bool on) {
+                hdr->setSectionHidden(column, !on);
+                save();
+            });
+        }
+        menu.exec(hdr->mapToGlobal(pos));
+    });
 
     // ── Context menu ──────────────────────────────────────────────────────────
     m_tableView->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -86,6 +116,9 @@ void ListView::buildUi()
             this, &ListView::onProxyModelChanged);
     connect(m_proxy, &SearchFilterProxy::modelReset,
             this, &ListView::onProxyModelChanged);
+    connect(m_proxy, &SearchFilterProxy::rowsInserted, this, [this] {
+        QTimer::singleShot(0, this, &ListView::requestVisibleThumbnails);
+    });
 
     layout->addWidget(m_tableView);
 }

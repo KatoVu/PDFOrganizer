@@ -7,7 +7,9 @@
  */
 
 #include "database/databasemanager.h"
+#include "models/pdfmodel.h"
 #include "utils/paperids.h"
+#include "utils/searchfilterproxy.h"
 
 #include <QCoreApplication>
 #include <QSqlDatabase>
@@ -207,6 +209,43 @@ int main(int argc, char** argv)
         check(moved.size() == 1 && moved.first().body == QStringLiteral("offline thought")
                   && moved.first().sync == Annotation::Sync::Create,
               "a note queued by an older version is kept and still waits to be sent");
+    }
+
+    // ── The library list sorts by each column's value and filters by collection ─
+    {
+        auto paper = [](const QString& name, qint64 size, int daysAgo) {
+            PdfFile file;
+            file.filePath = QStringLiteral("/lib/") + name;
+            file.fileName = name;
+            file.folderPath = QStringLiteral("/lib");
+            file.fileSizeBytes = size;
+            if (daysAgo >= 0)
+                file.lastOpened = QDateTime::currentDateTime().addDays(-daysAgo);
+            return file;
+        };
+        PdfModel model;
+        model.resetFiles({paper(QStringLiteral("a.pdf"), 900, 40), paper(QStringLiteral("b.pdf"), 20, 1),
+                          paper(QStringLiteral("c.pdf"), 300, -1)});
+        SearchFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        proxy.setSortRole(PdfModel::SortRole);
+        auto names = [&] {
+            QStringList list;
+            for (int row = 0; row < proxy.rowCount(); ++row)
+                list << proxy.index(row, 0).data(PdfModel::FileNameRole).toString();
+            return list;
+        };
+        proxy.sort(PdfModel::ColLastOpened, Qt::DescendingOrder);
+        check(names() == QStringList({"b.pdf", "a.pdf", "c.pdf"}), "papers sort by when they were opened");
+        proxy.sort(PdfModel::ColSize, Qt::AscendingOrder);
+        check(names() == QStringList({"b.pdf", "c.pdf", "a.pdf"}), "and by size as a number");
+        proxy.setCollection(SearchFilterProxy::Collection::Recent);
+        check(names() == QStringList({"b.pdf"}), "recently opened means the last 30 days");
+        proxy.setCollection(SearchFilterProxy::Collection::Unread);
+        check(names() == QStringList({"c.pdf"}), "unread means never opened");
+        check(PdfModel::relativeDate({}) == QStringLiteral("—")
+                  && PdfModel::relativeDate(QDateTime::currentDateTime().addDays(-1)) == QStringLiteral("Yesterday"),
+              "opened dates read as relative days");
     }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;

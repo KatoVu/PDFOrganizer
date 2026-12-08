@@ -39,7 +39,7 @@ void SettingsDialog::buildUi()
     form->addRow(m_showFolderPanelCheck);
 
     m_showRecentPanelCheck =
-        new QCheckBox(QStringLiteral("Show details/recent panel"), this);
+        new QCheckBox(QStringLiteral("Show details panel"), this);
     form->addRow(m_showRecentPanelCheck);
 
     root->addWidget(appearGrp);

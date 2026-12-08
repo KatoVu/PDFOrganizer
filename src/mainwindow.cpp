@@ -29,6 +29,7 @@
 #include "views/joingroupdialog.h"
 #include "views/listview.h"
 #include "views/readerstyle.h"
+#include "utils/pdfopener.h"
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
 #include "views/paperpanel.h"
@@ -36,7 +37,6 @@
 #include "views/readerpane.h"
 #include "views/readerwindow.h"
 #include "views/logindialog.h"
-#include "views/recentview.h"
 #include "views/settingsdialog.h"
 #include "views/tagmanagerdialog.h"
 
@@ -74,13 +74,13 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QToolButton>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStringList>
-#include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -185,7 +185,7 @@ void MainWindow::initModels() {
 
   m_proxy = new SearchFilterProxy(this);
   m_proxy->setSourceModel(m_pdfModel);
-  m_proxy->setSortRole(PdfModel::FileNameRole);
+  m_proxy->setSortRole(PdfModel::SortRole);
 }
 
 void MainWindow::initControllers() {
@@ -244,19 +244,61 @@ void MainWindow::initViews() {
   m_viewStack->addWidget(m_listView); // index 0 = list
   m_viewStack->addWidget(m_gridView); // index 1 = grid
 
-  m_rightTabs = new QTabWidget(m_splitter);
-  m_rightTabs->addTab(buildDetailPane(), QStringLiteral("Details"));
-  m_recentView = new RecentView(m_pdfModel, m_rightTabs);
-  m_rightTabs->addTab(m_recentView, QStringLiteral("Recent"));
+  // ── Nothing to show: an empty library, or filters that match nothing ──────
+  m_emptyPage = new QWidget(m_viewStack);
+  m_emptyPage->setObjectName(QStringLiteral("libraryEmpty"));
+  auto *emptyOuter = new QVBoxLayout(m_emptyPage);
+  auto *emptyColumn = new QWidget(m_emptyPage);
+  emptyColumn->setObjectName(QStringLiteral("libraryEmpty"));
+  emptyColumn->setFixedWidth(440);
+  auto *emptyLayout = new QVBoxLayout(emptyColumn);
+  emptyLayout->setSpacing(8);
+  m_emptyTitle = new QLabel(emptyColumn);
+  m_emptyTitle->setObjectName(QStringLiteral("emptyTitle"));
+  m_emptyText = new QLabel(emptyColumn);
+  m_emptyText->setObjectName(QStringLiteral("emptyText"));
+  m_emptyText->setWordWrap(true);
+  emptyLayout->addWidget(m_emptyTitle);
+  emptyLayout->addWidget(m_emptyText);
+  m_emptyActions = new QWidget(emptyColumn);
+  auto *emptyButtons = new QHBoxLayout(m_emptyActions);
+  emptyButtons->setContentsMargins(0, 8, 0, 0);
+  auto *addFolderBtn = new QPushButton(QStringLiteral("Add a Folder…"), m_emptyActions);
+  addFolderBtn->setObjectName(QStringLiteral("primaryButton"));
+  auto *joinBtn = new QPushButton(QStringLiteral("Join with a Code…"), m_emptyActions);
+  auto *openBtn = new QPushButton(QStringLiteral("Open a PDF…"), m_emptyActions);
+  connect(addFolderBtn, &QPushButton::clicked, this, &MainWindow::onAddFolderRequested);
+  connect(joinBtn, &QPushButton::clicked, this, &MainWindow::onJoinSharedFolder);
+  connect(openBtn, &QPushButton::clicked, this, &MainWindow::chooseAndRead);
+  emptyButtons->addWidget(addFolderBtn);
+  emptyButtons->addWidget(joinBtn);
+  emptyButtons->addWidget(openBtn);
+  emptyButtons->addStretch();
+  emptyLayout->addWidget(m_emptyActions);
+  m_clearFiltersBtn = new QPushButton(QStringLiteral("Show All Papers"), emptyColumn);
+  m_clearFiltersBtn->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+  connect(m_clearFiltersBtn, &QPushButton::clicked, this, [this]() {
+    m_searchEdit->clear();
+    m_folderPanel->clearTagFilter();
+    m_folderPanel->showAll();
+  });
+  emptyLayout->addWidget(m_clearFiltersBtn);
+  emptyOuter->addStretch(2);
+  emptyOuter->addWidget(emptyColumn, 0, Qt::AlignHCenter);
+  emptyOuter->addStretch(3);
+  m_viewStack->addWidget(m_emptyPage); // index 2 = nothing to show
+
+  m_detailPane = buildDetailPane();
 
   m_splitter->addWidget(m_folderPanel);
   m_splitter->addWidget(m_viewStack);
-  m_splitter->addWidget(m_rightTabs);
+  m_splitter->addWidget(m_detailPane);
 
-  m_splitter->setStretchFactor(0, 0); // folder panel:  fixed (220px)
-  m_splitter->setStretchFactor(1, 1); // main content:  stretch
-  m_splitter->setStretchFactor(2, 0); // recent panel:  fixed (240px)
-  m_splitter->setSizes({220, 700, 280});
+  m_splitter->setStretchFactor(0, 0);
+  m_splitter->setStretchFactor(1, 1);
+  m_splitter->setStretchFactor(2, 0);
+  m_splitter->setCollapsible(1, false);
+  m_splitter->setSizes({220, 700, 300});
 
   setCentralWidget(m_splitter);
 }
@@ -266,64 +308,48 @@ void MainWindow::initToolBar() {
   tb->setMovable(false);
   tb->setObjectName(QStringLiteral("mainToolBar"));
   tb->setIconSize(QSize(18, 18));
+  tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
-  // ── Search ────────────────────────────────────────────────────────────────
+  tb->addAction(m_sidebarAction);
+
   m_searchEdit = new QLineEdit(this);
-  m_searchEdit->setPlaceholderText(QStringLiteral("Search names, tags and text…"));
+  m_searchEdit->setObjectName(QStringLiteral("librarySearch"));
+  m_searchEdit->setPlaceholderText(
+      QStringLiteral("Search names, tags and the text of every paper"));
   m_searchEdit->setClearButtonEnabled(true);
-  m_searchEdit->setMinimumWidth(260);
-  m_searchEdit->setMaximumWidth(400);
+  m_searchEdit->addAction(ReaderStyle::icon(ReaderStyle::Icon::Search),
+                          QLineEdit::LeadingPosition);
+  m_searchEdit->setMinimumWidth(280);
+  m_searchEdit->setMaximumWidth(560);
+  m_searchEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   tb->addWidget(m_searchEdit);
 
-  tb->addSeparator();
+  auto *spacer = new QWidget(this);
+  spacer->setObjectName(QStringLiteral("toolbarSpacer"));
+  spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  tb->addWidget(spacer);
 
-  // ── Active group ──────────────────────────────────────────────────────────
-  // Derived, not chosen: the group of the directory the selected file sits in.
-  // It is the permission context for everything shared — tags land in its
-  // vocabulary, notes are visible to exactly its members.
-  tb->addWidget(new QLabel(QStringLiteral(" Group: "), this));
-  m_groupLabel = new QLabel(QStringLiteral("—"), this);
-  m_groupLabel->setMinimumWidth(160);
-  m_groupLabel->setToolTip(QStringLiteral(
-      "The group of the selected file's folder. Tags and notes you add apply "
-      "to it."));
-  tb->addWidget(m_groupLabel);
-
-  tb->addSeparator();
-
-  // ── View toggle ───────────────────────────────────────────────────────────
   auto *viewGroup = new QActionGroup(this);
   viewGroup->setExclusive(true);
 
-  m_listAction = new QAction(QStringLiteral("List"), this);
+  m_listAction = new QAction(ReaderStyle::icon(ReaderStyle::Icon::List),
+                             QStringLiteral("List"), this);
   m_listAction->setCheckable(true);
   m_listAction->setChecked(true);
-  m_listAction->setToolTip(QStringLiteral("Switch to List View"));
+  m_listAction->setToolTip(QStringLiteral("List (Ctrl+1)"));
 
-  m_gridAction = new QAction(QStringLiteral("Grid"), this);
+  m_gridAction = new QAction(ReaderStyle::icon(ReaderStyle::Icon::Grid),
+                             QStringLiteral("Grid"), this);
   m_gridAction->setCheckable(true);
-  m_gridAction->setToolTip(QStringLiteral("Switch to Grid View"));
+  m_gridAction->setToolTip(QStringLiteral("Covers (Ctrl+2)"));
 
   viewGroup->addAction(m_listAction);
   viewGroup->addAction(m_gridAction);
-
   tb->addAction(m_listAction);
   tb->addAction(m_gridAction);
-
   tb->addSeparator();
+  tb->addAction(m_detailsAction);
 
-  // ── Secondary actions ─────────────────────────────────────────────────────
-  QAction *tagMgrAct = new QAction(QStringLiteral("Tags"), this);
-  tagMgrAct->setToolTip(QStringLiteral("Manage Tags"));
-  tb->addAction(tagMgrAct);
-  connect(tagMgrAct, &QAction::triggered, this, &MainWindow::openTagManager);
-
-  QAction *settingsAct = new QAction(QStringLiteral("Settings"), this);
-  settingsAct->setToolTip(QStringLiteral("Preferences"));
-  tb->addAction(settingsAct);
-  connect(settingsAct, &QAction::triggered, this, &MainWindow::openSettings);
-
-  // ── Connect view toggle ───────────────────────────────────────────────────
   connect(m_listAction, &QAction::triggered, this,
           &MainWindow::switchToListView);
   connect(m_gridAction, &QAction::triggered, this,
@@ -337,15 +363,7 @@ void MainWindow::initMenuBar() {
   QAction *openPdfAct = fileMenu->addAction(QStringLiteral("&Open PDF…"));
   openPdfAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
   openPdfAct->setToolTip(QStringLiteral("Read any PDF, in your library or not"));
-  connect(openPdfAct, &QAction::triggered, this, [this] {
-    ensureReader();
-    m_reader->chooseFiles();
-    if (!m_reader->panes().isEmpty()) {
-      m_reader->show();
-      m_reader->raise();
-      m_reader->activateWindow();
-    }
-  });
+  connect(openPdfAct, &QAction::triggered, this, &MainWindow::chooseAndRead);
   QAction *addFolderAct = fileMenu->addAction(QStringLiteral("Add &Folder…"));
   addFolderAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
   connect(addFolderAct, &QAction::triggered, this,
@@ -401,6 +419,26 @@ void MainWindow::initMenuBar() {
           &MainWindow::switchToGridView);
 
   viewMenu->addSeparator();
+  m_sidebarAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::PanelLeft),
+                                        QStringLiteral("&Sidebar"));
+  m_sidebarAction->setCheckable(true);
+  m_sidebarAction->setShortcut(QKeySequence(QStringLiteral("F9")));
+  m_sidebarAction->setToolTip(QStringLiteral("Sidebar (F9)"));
+  m_detailsAction = viewMenu->addAction(ReaderStyle::icon(ReaderStyle::Icon::PanelRight),
+                                        QStringLiteral("&Details"));
+  m_detailsAction->setCheckable(true);
+  m_detailsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
+  m_detailsAction->setToolTip(QStringLiteral("Details (Ctrl+I)"));
+  connect(m_sidebarAction, &QAction::toggled, this, [this](bool on) {
+    m_db->setSetting(QStringLiteral("showFolderPanel"), on);
+    applyPanelVisibility(on, m_detailsAction->isChecked());
+  });
+  connect(m_detailsAction, &QAction::toggled, this, [this](bool on) {
+    m_db->setSetting(QStringLiteral("showRecentPanel"), on);
+    applyPanelVisibility(m_sidebarAction->isChecked(), on);
+  });
+
+  viewMenu->addSeparator();
   QAction *findAct = viewMenu->addAction(QStringLiteral("&Find…"));
   findAct->setShortcut(QKeySequence::Find);
   connect(findAct, &QAction::triggered, this, [this]() {
@@ -421,6 +459,7 @@ void MainWindow::initMenuBar() {
 
   toolsMenu->addSeparator();
   QAction *settingsAct = toolsMenu->addAction(QStringLiteral("&Settings…"));
+  settingsAct->setShortcut(QKeySequence::Preferences);
   connect(settingsAct, &QAction::triggered, this, &MainWindow::openSettings);
 
   // ── Help ──────────────────────────────────────────────────────────────────
@@ -549,7 +588,24 @@ void MainWindow::initStatusBar() {
 
   m_scanLabel = new QLabel(this);
   m_scanLabel->setObjectName(QStringLiteral("scanLabel"));
-  m_userLabel = new QLabel(QStringLiteral("Not signed in"), this);
+  m_userLabel = new QPushButton(QStringLiteral("Sign in"), this);
+  m_userLabel->setObjectName(QStringLiteral("accountButton"));
+  m_userLabel->setFlat(true);
+  m_userLabel->setCursor(Qt::PointingHandCursor);
+  connect(m_userLabel, &QPushButton::clicked, this, [this]() {
+    if (!m_api->isAuthenticated()) {
+      m_signInAction->trigger();
+      return;
+    }
+    QMenu menu(this);
+    menu.addAction(m_signOutAction);
+    menu.exec(m_userLabel->mapToGlobal(QPoint(0, -menu.sizeHint().height())));
+  });
+  m_groupLabel = new QLabel(this);
+  m_groupLabel->setObjectName(QStringLiteral("groupStatus"));
+  m_groupLabel->setToolTip(QStringLiteral(
+      "The group of the selected folder. Tags and notes you add are shared "
+      "with it."));
 
   // Being out of sync is reported, never enforced: this is a button the user
   // may ignore indefinitely, sitting in the one place that is always visible
@@ -631,6 +687,7 @@ void MainWindow::initStatusBar() {
   statusBar()->addPermanentWidget(m_transferStop);
   statusBar()->addPermanentWidget(m_syncBanner);
   statusBar()->addPermanentWidget(m_scanLabel);
+  statusBar()->addPermanentWidget(m_groupLabel);
   statusBar()->addPermanentWidget(m_userLabel);
 }
 
@@ -752,6 +809,16 @@ void MainWindow::connectSignals() {
           &MainWindow::onFolderSelected);
   connect(m_folderPanel, &FolderPanel::tagsSelected, m_proxy,
           &SearchFilterProxy::setActiveTags);
+  connect(m_folderPanel, &FolderPanel::joinRequested, this,
+          &MainWindow::onJoinSharedFolder);
+  connect(m_folderPanel, &FolderPanel::openPdfRequested, this,
+          &MainWindow::chooseAndRead);
+  connect(m_folderPanel, &FolderPanel::collectionSelected, this,
+          [this](SearchFilterProxy::Collection collection) {
+            onFolderSelected(QString());
+            m_proxy->setCollection(collection);
+            updateStatusBar();
+          });
 
   // List view
   connect(m_listView, &ListView::fileActivated, this,
@@ -781,9 +848,6 @@ void MainWindow::connectSignals() {
   connect(m_gridView, &GridView::thumbnailNeeded, m_pdfCtrl,
           &PdfController::requestThumbnail);
 
-  // Recent view
-  connect(m_recentView, &RecentView::fileActivated, this,
-          &MainWindow::onFileActivated);
 
   // PDF controller
   connect(m_pdfCtrl, &PdfController::pdfOpened, this, &MainWindow::onPdfOpened);
@@ -893,15 +957,47 @@ void MainWindow::connectSignals() {
 //  Slots
 // ─────────────────────────────────────────────────────────────────────────────
 
+void MainWindow::showCurrentView() {
+  if (m_proxy->rowCount() > 0) {
+    m_viewStack->setCurrentIndex(m_gridAction->isChecked() ? 1 : 0);
+    return;
+  }
+  const bool empty = m_pdfModel->totalCount() == 0;
+  m_emptyTitle->setText(empty ? QStringLiteral("Your library is empty")
+                              : QStringLiteral("No papers here"));
+  if (empty)
+    m_emptyText->setText(QStringLiteral(
+        "Add a folder of PDFs and every paper in it shows up here, kept in "
+        "sync as files come and go. Have a share code from your group? Join "
+        "their folder instead."));
+  else if (!m_proxy->searchText().isEmpty())
+    m_emptyText->setText(
+        QStringLiteral("Nothing matches “%1” in names, tags or text here.")
+            .arg(m_proxy->searchText()));
+  else if (m_proxy->collection() == SearchFilterProxy::Collection::Recent &&
+           m_proxy->activeTags().isEmpty())
+    m_emptyText->setText(QStringLiteral(
+        "Papers you open show up here for 30 days."));
+  else if (m_proxy->collection() == SearchFilterProxy::Collection::Unread &&
+           m_proxy->activeTags().isEmpty())
+    m_emptyText->setText(QStringLiteral("You have opened every paper here."));
+  else
+    m_emptyText->setText(QStringLiteral(
+        "Nothing in this view matches the folder, tags or list you picked."));
+  m_emptyActions->setVisible(empty);
+  m_clearFiltersBtn->setVisible(!empty);
+  m_viewStack->setCurrentIndex(2);
+}
+
 void MainWindow::switchToListView() {
-  m_viewStack->setCurrentIndex(0);
   m_listAction->setChecked(true);
+  showCurrentView();
   m_db->setSetting(QStringLiteral("defaultView"), QStringLiteral("list"));
 }
 
 void MainWindow::switchToGridView() {
-  m_viewStack->setCurrentIndex(1);
   m_gridAction->setChecked(true);
+  showCurrentView();
   m_gridView->triggerThumbnailLoad();
   m_db->setSetting(QStringLiteral("defaultView"), QStringLiteral("grid"));
 }
@@ -1060,6 +1156,16 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   refreshAllSyncCounts(true);
 }
 
+void MainWindow::chooseAndRead() {
+  ensureReader();
+  m_reader->chooseFiles();
+  if (!m_reader->panes().isEmpty()) {
+    m_reader->show();
+    m_reader->raise();
+    m_reader->activateWindow();
+  }
+}
+
 void MainWindow::ensureReader() {
   if (m_reader)
     return;
@@ -1130,11 +1236,10 @@ void MainWindow::onFileSelected(const QString &filePath) {
   m_selectedFilePath = filePath;
   m_members.clear();
   refreshDetailPane();
-  if (m_rightTabs)
-    m_rightTabs->setCurrentIndex(0);
 }
 
 void MainWindow::onFolderSelected(const QString &folderPath) {
+  m_proxy->setCollection(SearchFilterProxy::Collection::All);
   m_proxy->setFolderFilter(folderPath);
   m_selectedFolderPath = folderPath;
 
@@ -1610,7 +1715,6 @@ void MainWindow::onRemoveFileRequested(const QString &filePath) {
 
 void MainWindow::onPdfOpened(const QString & /*filePath*/,
                              const QDateTime & /*when*/) {
-  m_recentView->refresh();
   updateStatusBar();
 }
 
@@ -1697,7 +1801,7 @@ void MainWindow::promptSignIn() {
   if (m_readerOnly) {
     // Someone opening a PDF to read it is not asked to sign in first.
     setCollaborationEnabled(false);
-    m_userLabel->setText(QStringLiteral("Not signed in"));
+    m_userLabel->setText(QStringLiteral("Sign in"));
     return;
   }
   m_signingIn = true;
@@ -1716,7 +1820,7 @@ void MainWindow::promptSignIn() {
     // Declining is allowed: local browsing keeps working, everything shared
     // is disabled until they sign in from the File menu.
     setCollaborationEnabled(false);
-    m_userLabel->setText(QStringLiteral("Not signed in"));
+    m_userLabel->setText(QStringLiteral("Sign in"));
     return;
   }
 
@@ -1788,7 +1892,7 @@ void MainWindow::onSignOut() {
   // could be true of, so every dot goes with the counts.
   m_pdfModel->clearSyncStates();
 
-  m_userLabel->setText(QStringLiteral("Not signed in"));
+  m_userLabel->setText(QStringLiteral("Sign in"));
   setCollaborationEnabled(false);
   refreshDetailPane();
   updateSyncIndicators();
@@ -1798,7 +1902,7 @@ void MainWindow::onSessionExpired() {
   clearSavedSession();
   m_notesPollTimer->stop();
   setCollaborationEnabled(false);
-  m_userLabel->setText(QStringLiteral("Not signed in"));
+  m_userLabel->setText(QStringLiteral("Sign in"));
   promptSignIn();
 }
 
@@ -4236,12 +4340,21 @@ void MainWindow::updateStatusBar() {
 
   if (total == visible)
     m_statusLabel->setText(
-        QStringLiteral("%1 file%2")
+        QStringLiteral("%1 paper%2")
             .arg(total)
             .arg(total == 1 ? QLatin1String("") : QLatin1String("s")));
   else
     m_statusLabel->setText(
-        QStringLiteral("%1 of %2 files").arg(visible).arg(total));
+        QStringLiteral("%1 of %2 papers").arg(visible).arg(total));
+
+  int recent = 0;
+  int unread = 0;
+  for (const PdfFile &file : m_pdfModel->allFiles()) {
+    recent += SearchFilterProxy::inCollection(SearchFilterProxy::Collection::Recent, file.lastOpened);
+    unread += SearchFilterProxy::inCollection(SearchFilterProxy::Collection::Unread, file.lastOpened);
+  }
+  m_folderPanel->setCounts(total, recent, unread);
+  showCurrentView();
 }
 
 void MainWindow::onScanFinished(const QString &folder) {
@@ -4262,134 +4375,222 @@ void MainWindow::onScanFinished(const QString &folder) {
 }
 
 QWidget *MainWindow::buildDetailPane() {
+  auto *scroll = new QScrollArea;
+  scroll->setObjectName(QStringLiteral("detailScroll"));
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  scroll->setMinimumWidth(260);
+
   auto *pane = new QWidget;
+  pane->setObjectName(QStringLiteral("detailPane"));
   auto *root = new QVBoxLayout(pane);
+  root->setContentsMargins(16, 16, 16, 16);
+  root->setSpacing(6);
 
-  m_detailTitle = new QLabel(QStringLiteral("No file selected"), pane);
-  m_detailTitle->setObjectName(QStringLiteral("sectionLabel"));
+  auto sectionTitle = [](const QString &text, QWidget *parent) {
+    auto *label = new QLabel(text, parent);
+    label->setObjectName(QStringLiteral("sectionLabel"));
+    return label;
+  };
+
+  // ── The paper ─────────────────────────────────────────────────────────────
+  m_detailHint = new QLabel(pane);
+  m_detailHint->setObjectName(QStringLiteral("detailHint"));
+  m_detailHint->setWordWrap(true);
+  root->addWidget(m_detailHint);
+
+  m_fileBlock = new QWidget(pane);
+  auto *fileLayout = new QVBoxLayout(m_fileBlock);
+  fileLayout->setContentsMargins(0, 0, 0, 0);
+  fileLayout->setSpacing(12);
+
+  auto *titles = new QVBoxLayout;
+  titles->setSpacing(4);
+  m_detailTitle = new QLabel(m_fileBlock);
+  m_detailTitle->setObjectName(QStringLiteral("detailTitle"));
   m_detailTitle->setWordWrap(true);
-  root->addWidget(m_detailTitle);
-
-  m_detailMeta = new QLabel(pane);
+  m_detailTitle->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  m_detailMeta = new QLabel(m_fileBlock);
+  m_detailMeta->setObjectName(QStringLiteral("detailMeta"));
   m_detailMeta->setWordWrap(true);
-  root->addWidget(m_detailMeta);
+  titles->addWidget(m_detailTitle);
+  titles->addWidget(m_detailMeta);
+  fileLayout->addLayout(titles);
+
+  auto *actions = new QHBoxLayout;
+  actions->setSpacing(6);
+  auto *openBtn = new QPushButton(QStringLiteral("Open"), m_fileBlock);
+  openBtn->setObjectName(QStringLiteral("primaryButton"));
+  openBtn->setToolTip(QStringLiteral(
+      "Read it here, with the group's highlights and notes (Enter)"));
+  auto *revealBtn = new QPushButton(QStringLiteral("Show in Folder"), m_fileBlock);
+  auto *tagsBtn = new QPushButton(QStringLiteral("Tags…"), m_fileBlock);
+  actions->addWidget(openBtn);
+  actions->addWidget(revealBtn);
+  actions->addWidget(tagsBtn);
+  actions->addStretch();
+  fileLayout->addLayout(actions);
+  connect(openBtn, &QPushButton::clicked, this, [this]() {
+    if (!m_selectedFilePath.isEmpty())
+      onFileActivated(m_selectedFilePath);
+  });
+  connect(revealBtn, &QPushButton::clicked, this, [this]() {
+    if (!m_selectedFilePath.isEmpty())
+      PdfOpener::reveal(m_selectedFilePath);
+  });
+  connect(tagsBtn, &QPushButton::clicked, this, [this]() {
+    if (!m_selectedFilePath.isEmpty())
+      onEditTagsRequested(m_selectedFilePath);
+  });
+
+  m_detailInfo = new QLabel(m_fileBlock);
+  m_detailInfo->setObjectName(QStringLiteral("detailInfo"));
+  m_detailInfo->setWordWrap(true);
+  m_detailInfo->setTextFormat(Qt::RichText);
+  m_detailInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  fileLayout->addWidget(m_detailInfo);
+  root->addWidget(m_fileBlock);
+
+  // ── Signed out: one invitation instead of a wall of disabled controls ─────
+  m_signInCard = new QFrame(pane);
+  m_signInCard->setObjectName(QStringLiteral("detailCard"));
+  auto *card = new QVBoxLayout(m_signInCard);
+  card->setContentsMargins(14, 12, 14, 14);
+  card->setSpacing(6);
+  auto *cardTitle = new QLabel(QStringLiteral("Read together"), m_signInCard);
+  cardTitle->setObjectName(QStringLiteral("cardTitle"));
+  auto *cardText = new QLabel(
+      QStringLiteral("Sign in to share a folder with your group. Its papers, "
+                     "tags, highlights and notes then stay in sync for "
+                     "everyone in it."),
+      m_signInCard);
+  cardText->setObjectName(QStringLiteral("cardText"));
+  cardText->setWordWrap(true);
+  auto *signInBtn = new QPushButton(QStringLiteral("Sign In…"), m_signInCard);
+  signInBtn->setObjectName(QStringLiteral("primaryButton"));
+  signInBtn->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+  connect(signInBtn, &QPushButton::clicked, m_signInAction, &QAction::trigger);
+  card->addWidget(cardTitle);
+  card->addWidget(cardText);
+  card->addSpacing(4);
+  card->addWidget(signInBtn);
+  root->addSpacing(8);
+  root->addWidget(m_signInCard);
 
   // ── Group ─────────────────────────────────────────────────────────────────
   // Not a picker: the file's folder decides its group, so this only reports
   // which group that is and who is in it.
-  auto *groupTitle = new QLabel(QStringLiteral("GROUP"), pane);
-  groupTitle->setObjectName(QStringLiteral("sectionLabel"));
-  root->addWidget(groupTitle);
+  m_groupBlock = new QWidget(pane);
+  auto *groupLayout = new QVBoxLayout(m_groupBlock);
+  groupLayout->setContentsMargins(0, 16, 0, 0);
+  groupLayout->setSpacing(6);
+  groupLayout->addWidget(sectionTitle(QStringLiteral("GROUP"), m_groupBlock));
 
-  m_groupHeader = new QLabel(QStringLiteral("—"), pane);
+  m_groupHeader = new QLabel(m_groupBlock);
+  m_groupHeader->setObjectName(QStringLiteral("groupName"));
   m_groupHeader->setWordWrap(true);
-  QFont groupFont = m_groupHeader->font();
-  groupFont.setBold(true);
-  m_groupHeader->setFont(groupFont);
-  root->addWidget(m_groupHeader);
+  groupLayout->addWidget(m_groupHeader);
 
-  m_groupMeta = new QLabel(pane);
+  m_groupMeta = new QLabel(m_groupBlock);
+  m_groupMeta->setObjectName(QStringLiteral("detailMeta"));
   m_groupMeta->setWordWrap(true);
-  m_groupMeta->setStyleSheet(QStringLiteral("color: #8a8d95; font-size: 8pt;"));
-  root->addWidget(m_groupMeta);
+  groupLayout->addWidget(m_groupMeta);
 
   // The code that lets someone else join this group. Shown rather than hidden
   // behind a dialog, because handing it to a teammate is the whole workflow.
-  m_shareCodeLabel = new QLabel(pane);
+  m_shareCodeLabel = new QLabel(m_groupBlock);
+  m_shareCodeLabel->setObjectName(QStringLiteral("shareCode"));
   m_shareCodeLabel->setWordWrap(true);
   m_shareCodeLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  m_shareCodeLabel->setStyleSheet(
-      QStringLiteral("font-family: monospace; font-size: 9pt;"));
-  root->addWidget(m_shareCodeLabel);
+  groupLayout->addWidget(m_shareCodeLabel);
 
   auto *groupRow = new QHBoxLayout;
-  m_renameGroupBtn = new QPushButton(QStringLiteral("Rename"), pane);
-  m_leaveGroupBtn = new QPushButton(QStringLiteral("Leave"), pane);
-  m_syncBtn = new QPushButton(QStringLiteral("Sync"), pane);
-  m_shareBtn = new QPushButton(QStringLiteral("Copy Code"), pane);
-  groupRow->addWidget(m_renameGroupBtn);
-  groupRow->addWidget(m_leaveGroupBtn);
+  groupRow->setSpacing(6);
+  m_syncBtn = new QPushButton(QStringLiteral("Sync"), m_groupBlock);
+  m_shareBtn = new QPushButton(QStringLiteral("Copy Code"), m_groupBlock);
+  auto *moreBtn = new QToolButton(m_groupBlock);
+  moreBtn->setObjectName(QStringLiteral("detailMore"));
+  moreBtn->setIcon(ReaderStyle::icon(ReaderStyle::Icon::More));
+  moreBtn->setPopupMode(QToolButton::InstantPopup);
+  moreBtn->setToolTip(QStringLiteral("More group actions"));
+  moreBtn->setAccessibleName(QStringLiteral("More group actions"));
+  auto *groupMenu = new QMenu(moreBtn);
+  m_renameGroupAction = groupMenu->addAction(QStringLiteral("Rename Group…"));
+  m_leaveGroupAction = groupMenu->addAction(QStringLiteral("Leave Group…"));
+  groupMenu->addSeparator();
+  // Rare and irreversible for anyone holding the old code or the files, so
+  // these sit one level down rather than beside the everyday buttons.
+  m_rotateCodeAction = groupMenu->addAction(QStringLiteral("Replace Share Code…"));
+  m_deleteGroupAction = groupMenu->addAction(QStringLiteral("Delete for Everyone…"));
+  moreBtn->setMenu(groupMenu);
   groupRow->addWidget(m_syncBtn);
   groupRow->addWidget(m_shareBtn);
+  groupRow->addWidget(moreBtn);
   groupRow->addStretch();
-  root->addLayout(groupRow);
+  groupLayout->addLayout(groupRow);
 
-  // ── Members ───────────────────────────────────────────────────────────────
-  m_membersTitle = new QLabel(QStringLiteral("MEMBERS"), pane);
-  m_membersTitle->setObjectName(QStringLiteral("sectionLabel"));
-  root->addWidget(m_membersTitle);
-
-  auto *memberScroll = new QScrollArea(pane);
-  memberScroll->setWidgetResizable(true);
-  memberScroll->setFrameShape(QFrame::NoFrame);
-  memberScroll->setMaximumHeight(140);
-  auto *memberBody = new QWidget(memberScroll);
+  m_membersTitle = sectionTitle(QStringLiteral("MEMBERS"), m_groupBlock);
+  groupLayout->addSpacing(10);
+  groupLayout->addWidget(m_membersTitle);
+  auto *memberBody = new QWidget(m_groupBlock);
   m_membersLayout = new QVBoxLayout(memberBody);
   m_membersLayout->setContentsMargins(0, 0, 0, 0);
   m_membersLayout->setSpacing(2);
   m_membersLayout->addStretch();
-  memberScroll->setWidget(memberBody);
-  root->addWidget(memberScroll);
+  groupLayout->addWidget(memberBody);
 
-  auto *inviteRow = new QHBoxLayout;
-  m_inviteEdit = new QLineEdit(pane);
+  m_inviteRow = new QWidget(m_groupBlock);
+  auto *inviteLayout = new QHBoxLayout(m_inviteRow);
+  inviteLayout->setContentsMargins(0, 4, 0, 0);
+  inviteLayout->setSpacing(6);
+  m_inviteEdit = new QLineEdit(m_inviteRow);
   m_inviteEdit->setPlaceholderText(QStringLiteral("teammate@example.com"));
-  m_inviteBtn = new QPushButton(QStringLiteral("Invite"), pane);
-  inviteRow->addWidget(m_inviteEdit);
-  inviteRow->addWidget(m_inviteBtn);
-  root->addLayout(inviteRow);
+  m_inviteBtn = new QPushButton(QStringLiteral("Invite"), m_inviteRow);
+  inviteLayout->addWidget(m_inviteEdit, 1);
+  inviteLayout->addWidget(m_inviteBtn);
+  groupLayout->addWidget(m_inviteRow);
+  root->addWidget(m_groupBlock);
 
-  root->addWidget(new QLabel(QStringLiteral("NOTES"), pane));
-  m_noteEdit = new QTextEdit(pane);
+  // ── Notes ─────────────────────────────────────────────────────────────────
+  m_notesBlock = new QWidget(pane);
+  auto *notesLayout = new QVBoxLayout(m_notesBlock);
+  notesLayout->setContentsMargins(0, 16, 0, 0);
+  notesLayout->setSpacing(6);
+  notesLayout->addWidget(sectionTitle(QStringLiteral("NOTES"), m_notesBlock));
+  m_noteEdit = new QTextEdit(m_notesBlock);
   m_noteEdit->setPlaceholderText(QStringLiteral("Add a note…"));
-  m_noteEdit->setMaximumHeight(90);
-  root->addWidget(m_noteEdit);
-  m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), pane);
-  root->addWidget(m_addNoteBtn);
-
-  auto *noteScroll = new QScrollArea(pane);
-  noteScroll->setWidgetResizable(true);
-  noteScroll->setFrameShape(QFrame::NoFrame);
-  auto *noteBody = new QWidget(noteScroll);
+  m_noteEdit->setMaximumHeight(80);
+  notesLayout->addWidget(m_noteEdit);
+  m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), m_notesBlock);
+  notesLayout->addWidget(m_addNoteBtn, 0, Qt::AlignRight);
+  auto *noteBody = new QWidget(m_notesBlock);
   m_notesLayout = new QVBoxLayout(noteBody);
+  m_notesLayout->setContentsMargins(0, 0, 0, 0);
   m_notesLayout->addStretch();
-  noteScroll->setWidget(noteBody);
-  root->addWidget(noteScroll, 1);
+  notesLayout->addWidget(noteBody);
+  root->addWidget(m_notesBlock);
+  root->addStretch();
 
-  connect(m_renameGroupBtn, &QPushButton::clicked, this,
+  connect(m_renameGroupAction, &QAction::triggered, this,
           &MainWindow::onRenameGroup);
-  connect(m_leaveGroupBtn, &QPushButton::clicked, this,
+  connect(m_leaveGroupAction, &QAction::triggered, this,
           &MainWindow::onLeaveGroup);
-  // Deleting for everyone is the owner's rare, heavy option, so it sits one
-  // level down behind Leave rather than beside it.
-  m_deleteGroupAction =
-      new QAction(QStringLiteral("Delete for Everyone…"), this);
   connect(m_deleteGroupAction, &QAction::triggered, this,
           &MainWindow::onDeleteGroupForEveryone);
-  m_leaveGroupBtn->addAction(m_deleteGroupAction);
-  m_leaveGroupBtn->setContextMenuPolicy(Qt::ActionsContextMenu);
+  connect(m_rotateCodeAction, &QAction::triggered, this,
+          &MainWindow::onRotateShareCode);
   connect(m_syncBtn, &QPushButton::clicked, this, &MainWindow::onSyncGroup);
   connect(m_shareBtn, &QPushButton::clicked, this,
           &MainWindow::onCopyShareCode);
-
-  // Rotating a code is rare and irreversible for anyone still holding the old
-  // one, so it sits one level down rather than next to the everyday Copy.
-  m_rotateCodeAction = new QAction(QStringLiteral("Replace Share Code…"), this);
-  connect(m_rotateCodeAction, &QAction::triggered, this,
-          &MainWindow::onRotateShareCode);
-  for (QWidget *host : {static_cast<QWidget *>(m_shareBtn),
-                        static_cast<QWidget *>(m_shareCodeLabel)}) {
-    host->addAction(m_rotateCodeAction);
-    host->setContextMenuPolicy(Qt::ActionsContextMenu);
-  }
-
   connect(m_addNoteBtn, &QPushButton::clicked, this, &MainWindow::onAddNote);
   connect(m_inviteBtn, &QPushButton::clicked, this,
           &MainWindow::onInviteMember);
   connect(m_inviteEdit, &QLineEdit::returnPressed, this,
           &MainWindow::onInviteMember);
 
-  return pane;
+  scroll->setWidget(pane);
+  return scroll;
 }
 
 void MainWindow::refreshDetailPane() {
@@ -4400,65 +4601,82 @@ void MainWindow::refreshDetailPane() {
   const bool hasFile = file.isValid();
   const bool online = m_api && m_api->isAuthenticated();
 
-  m_detailTitle->setText(hasFile ? breakableText(file.fileName)
-                                 : QStringLiteral("No file selected"));
-  // The wrapped text carries invisible break points, so the untouched name
-  // stays reachable on hover.
-  m_detailTitle->setToolTip(hasFile ? file.fileName : QString{});
+  m_fileBlock->setVisible(hasFile);
+  m_detailHint->setVisible(!hasFile);
+  m_detailHint->setText(
+      online ? QStringLiteral("Select a paper to see its details and the "
+                              "group's notes on it.")
+             : QStringLiteral("Select a paper to see its details."));
 
-  if (!online) {
-    m_detailMeta->setText(QStringLiteral(
-        "Sign in (File ▸ Sign In) to use groups, shared tags and notes."));
-    m_detailMeta->setToolTip(QString{});
-  } else if (hasFile) {
+  if (hasFile) {
+    // The wrapped text carries invisible break points, so the untouched name
+    // stays reachable on hover.
+    m_detailTitle->setText(breakableText(file.fileName));
+    m_detailTitle->setToolTip(file.fileName);
+
+    QStringList meta{QDir(file.folderPath).dirName(), file.formattedSize()};
+    if (file.pageCount > 0)
+      meta << (file.pageCount == 1
+                   ? QStringLiteral("1 page")
+                   : QStringLiteral("%1 pages").arg(file.pageCount));
+    m_detailMeta->setText(meta.join(QStringLiteral("  ·  ")));
+
     // The dot on the row says which state this file is in; the pane is where
     // there is room to say what that means and what would change it.
     QString state;
-    switch (m_pdfModel->syncState(file.filePath)) {
-    case PdfModel::SyncSynced:
-      state = QStringLiteral("● Shared with the group");
-      break;
-    case PdfModel::SyncTransferring:
-      state = QStringLiteral("● Transferring now…");
-      break;
-    case PdfModel::SyncLocalOnly:
-      state = QStringLiteral("● Only on this machine — sync to share it");
-      break;
-    case PdfModel::SyncUnknown:
-      break;
+    if (online) {
+      switch (m_pdfModel->syncState(file.filePath)) {
+      case PdfModel::SyncSynced:
+        state = QStringLiteral("Shared with the group");
+        break;
+      case PdfModel::SyncTransferring:
+        state = QStringLiteral("Transferring now…");
+        break;
+      case PdfModel::SyncLocalOnly:
+        state = QStringLiteral("Only on this computer — sync to share it");
+        break;
+      case PdfModel::SyncUnknown:
+        break;
+      }
     }
 
-    QStringList lines{breakableText(file.filePath)};
-    if (!file.tags.isEmpty())
-      lines << breakableText(file.tags.join(QStringLiteral(", ")));
+    const auto row = [](const QString &key, const QString &value) {
+      return QStringLiteral("<tr><td style='color:#8a8d95; padding:3px 14px 3px 0;'>%1</td>"
+                            "<td style='padding:3px 0;'>%2</td></tr>")
+          .arg(key, value);
+    };
+    QString rows;
+    rows += row(QStringLiteral("Tags"),
+                file.tags.isEmpty()
+                    ? QStringLiteral("<span style='color:#8a8d95;'>None yet</span>")
+                    : file.tags.join(QStringLiteral(", ")).toHtmlEscaped());
+    rows += row(QStringLiteral("Opened"),
+                file.lastOpened.isValid() ? PdfModel::relativeDate(file.lastOpened)
+                                          : QStringLiteral("Never"));
+    if (file.lastModified.isValid())
+      rows += row(QStringLiteral("Modified"), PdfModel::relativeDate(file.lastModified));
+    rows += row(QStringLiteral("Location"), breakableText(file.folderPath).toHtmlEscaped());
     if (!state.isEmpty())
-      lines << state;
-
-    m_detailMeta->setText(lines.join(QLatin1Char('\n')));
-    m_detailMeta->setToolTip(file.filePath);
-  } else {
-    m_detailMeta->setToolTip(QString{});
-    m_detailMeta->clear();
+      rows += row(QStringLiteral("Sharing"), state);
+    m_detailInfo->setText(QStringLiteral("<table cellspacing='0' cellpadding='0'>%1</table>").arg(rows));
+    m_detailInfo->setToolTip(file.filePath);
   }
 
+  m_signInCard->setVisible(!online);
   refreshGroupHeader();
 
   const ApiGroup group = activeGroup();
   const bool hasGroup = group.isValid();
   const bool isOwner = hasGroup && group.isOwner();
+  m_groupBlock->setVisible(online && !activeFolderPath().isEmpty());
 
   // Only the group's owner — whoever added the folder, unless they handed it on — may rename it
   // or change who is in it. Everyone else gets the roster and a way out.
-  m_renameGroupBtn->setEnabled(isOwner && !group.isPersonal);
-  m_renameGroupBtn->setToolTip(
-      hasGroup && !isOwner
-          ? QStringLiteral("Only the group's owner can rename it")
-          : QString{});
-  m_leaveGroupBtn->setEnabled(hasGroup && !group.isPersonal);
-  m_leaveGroupBtn->setToolTip(
+  m_renameGroupAction->setEnabled(isOwner && !group.isPersonal);
+  m_leaveGroupAction->setEnabled(hasGroup && !group.isPersonal);
+  m_leaveGroupAction->setToolTip(
       isOwner ? QStringLiteral("Leave this group; it passes to the member who "
-                               "has been in it longest. Right-click for Delete "
-                               "for Everyone.")
+                               "has been in it longest.")
               : QString{});
   m_deleteGroupAction->setEnabled(isOwner && !group.isPersonal);
   m_syncBtn->setEnabled(hasGroup);
@@ -4476,19 +4694,15 @@ void MainWindow::refreshDetailPane() {
                       .arg(group.name)
                 : QStringLiteral("Only a shared group has a code"));
   m_rotateCodeAction->setEnabled(shareable && isOwner);
+  m_shareCodeLabel->setVisible(shareable);
   m_shareCodeLabel->setText(
-      shareable ? QStringLiteral("Share code: %1").arg(group.shareCode)
+      shareable ? QStringLiteral("Share code  %1").arg(group.shareCode)
                 : QString{});
   m_shareCodeLabel->setToolTip(
-      shareable ? QStringLiteral("Anyone who has this code can join the group. "
-                                 "Right-click to replace it.")
+      shareable ? QStringLiteral("Anyone who has this code can join the group.")
                 : QString{});
 
-  m_inviteEdit->setEnabled(isOwner && !group.isPersonal);
-  m_inviteBtn->setEnabled(isOwner && !group.isPersonal);
-  m_inviteEdit->setPlaceholderText(
-      isOwner ? QStringLiteral("teammate@example.com")
-              : QStringLiteral("Only the group's owner can invite people"));
+  m_inviteRow->setVisible(isOwner && !group.isPersonal);
 
   refreshMembers();
 
@@ -4498,16 +4712,15 @@ void MainWindow::refreshDetailPane() {
   const bool canWriteNotes = online && hasFile && activeGroupId() >= 0;
   const bool shared =
       canWriteNotes && knownRemoteFileId(activeGroupId(), m_selectedFilePath) >= 0;
+  m_notesBlock->setVisible(canWriteNotes);
   m_noteEdit->setEnabled(canWriteNotes);
   m_addNoteBtn->setEnabled(canWriteNotes);
-  if (!canWriteNotes) {
-    m_noteEdit->setPlaceholderText(QStringLiteral("Add a note…"));
-  } else if (shared) {
+  if (shared) {
     m_noteEdit->setPlaceholderText(
         QStringLiteral("Add a note visible to '%1'…").arg(activeGroup().name));
   } else {
     m_noteEdit->setPlaceholderText(
-        QStringLiteral("Add a note — kept here until this file is shared…"));
+        QStringLiteral("Add a note; it is shared once the file syncs…"));
   }
 
   refreshNotes();
@@ -4532,7 +4745,7 @@ void MainWindow::refreshGroupHeader() {
     m_groupHeader->setText(QStringLiteral("—"));
     m_groupMeta->setText(
         QStringLiteral("Sign in to share a folder's PDFs with a group."));
-    m_groupLabel->setText(QStringLiteral("—"));
+    m_groupLabel->clear();
     return;
   }
 
@@ -4541,7 +4754,7 @@ void MainWindow::refreshGroupHeader() {
     m_groupMeta->setText(
         QStringLiteral("A group is a directory. Select a folder or a file to "
                        "see its group."));
-    m_groupLabel->setText(QStringLiteral("—"));
+    m_groupLabel->clear();
     return;
   }
 
@@ -4554,7 +4767,7 @@ void MainWindow::refreshGroupHeader() {
         QStringLiteral("Not shared yet — this directory's group is still being "
                        "set up."));
     m_groupMeta->setToolTip(folder);
-    m_groupLabel->setText(QStringLiteral("(pending)"));
+    m_groupLabel->setText(QStringLiteral("Group being set up"));
     return;
   }
 
@@ -4571,7 +4784,7 @@ void MainWindow::refreshGroupHeader() {
           .arg(breakableText(folder))
           .arg(group.fileCount));
   m_groupMeta->setToolTip(folder);
-  m_groupLabel->setText(group.name);
+  m_groupLabel->setText(QStringLiteral("Group: %1").arg(group.name));
 }
 
 void MainWindow::refreshMembers() {
@@ -4673,13 +4886,18 @@ QWidget *MainWindow::buildMemberRow(const ApiMember &member,
 void MainWindow::applyPanelVisibility(bool showFolderPanel,
                                       bool showRecentPanel) {
   constexpr int kFolderDefaultWidth = 220;
-  constexpr int kRecentDefaultWidth = 280;
+  constexpr int kRecentDefaultWidth = 300;
 
   const bool folderWasVisible = m_folderPanel->isVisible();
-  const bool recentWasVisible = m_rightTabs->isVisible();
+  const bool recentWasVisible = m_detailPane->isVisible();
 
   m_folderPanel->setVisible(showFolderPanel);
-  m_rightTabs->setVisible(showRecentPanel);
+  m_detailPane->setVisible(showRecentPanel);
+  for (auto [action, on] : {std::pair{m_sidebarAction, showFolderPanel},
+                            std::pair{m_detailsAction, showRecentPanel}}) {
+    const QSignalBlocker quiet(action);
+    action->setChecked(on);
+  }
 
   // While a panel stays shown across the change, its width is left alone —
   // that is the user's manual resize to keep. Only a panel that just came
@@ -4729,6 +4947,7 @@ void MainWindow::applyDarkTheme(bool enabled) {
             color: #b0b3b8;
         }
         QToolBar QToolButton:hover   { background: #30333a; color: #e0e3e8; }
+        QWidget#toolbarSpacer { background: transparent; }
         QToolBar QToolButton:checked { background: #2b4060; color: #6ea8ff; }
 
         /* ── Search box ── */
@@ -4792,19 +5011,20 @@ void MainWindow::applyDarkTheme(bool enabled) {
             color: #e0e3e8;
         }
         QHeaderView::section {
-            background: #27292e;
+            background: #1e2024;
             color: #8a8d95;
             border: none;
             border-bottom: 1px solid #30333a;
             padding: 6px 10px;
-            font-weight: bold;
-            font-size: 8pt;
-            text-transform: uppercase;
+            font-size: 8.5pt;
         }
         QHeaderView::section:hover { background: #2d3035; color: #e0e3e8; }
 
         /* ── Splitter ── */
         QSplitter::handle { background: #30333a; width: 1px; height: 1px; }
+        QSplitter::handle:horizontal {
+            width: 5px; background: #1e2024; border-left: 1px solid #30333a;
+        }
 
         /* ── Dock ── */
         QDockWidget {
@@ -4826,9 +5046,11 @@ void MainWindow::applyDarkTheme(bool enabled) {
         QStatusBar {
             background: #27292e;
             border-top: 1px solid #30333a;
-            color: #7a7d85;
+            color: #8a8d95;
             font-size: 8pt;
         }
+        QStatusBar::item { border: none; }
+        QStatusBar QLabel { background: transparent; padding: 0 6px; }
 
         /* ── Buttons ── */
         QPushButton {
@@ -4840,6 +5062,23 @@ void MainWindow::applyDarkTheme(bool enabled) {
         }
         QPushButton:hover   { background: #30333a; border-color: #4a4d52; }
         QPushButton:pressed { background: #2b4060; border-color: #4d8eff; }
+        QPushButton:disabled, QToolButton:disabled {
+            background: #222428; border-color: #2a2d32; color: #5f626a;
+        }
+        QLineEdit:disabled, QTextEdit:disabled {
+            background: #222428; border-color: #2a2d32; color: #5f626a;
+        }
+        QPushButton#primaryButton {
+            background: #4d8eff; border-color: #4d8eff; color: #ffffff; font-weight: 600;
+        }
+        QPushButton#primaryButton:hover { background: #6a9fff; border-color: #6a9fff; }
+        QPushButton#primaryButton:pressed { background: #3f78db; }
+        QPushButton#linkButton, QPushButton#accountButton {
+            background: transparent; border: none; padding: 0 4px; color: #6ea8ff;
+        }
+        QPushButton#linkButton:hover, QPushButton#accountButton:hover { color: #9cc4ff; }
+        QPushButton#accountButton { font-size: 8pt; color: #a4a7ae; }
+        QLabel#groupStatus { color: #8a8d95; font-size: 8pt; padding: 0 8px; }
         QPushButton#dangerButton {
             background: #4a1a1a; border-color: #8b2020; color: #ff6b6b;
         }
@@ -4852,12 +5091,63 @@ void MainWindow::applyDarkTheme(bool enabled) {
 
         /* ── Section labels ── */
         QLabel#sectionLabel {
-            color: #5a5d65;
+            color: #8a8d95;
             font-size: 8pt;
             font-weight: bold;
             letter-spacing: 1px;
         }
         QWidget#sectionHeader { background: #1e2024; }
+
+        /* ── Library sidebar ── */
+        QPushButton#libraryRow {
+            background: transparent; border: none; border-radius: 5px;
+            min-height: 28px; padding: 0;
+        }
+        QPushButton#libraryRow:hover { background: #27292e; }
+        QPushButton#libraryRow:checked { background: #2b4060; }
+        QPushButton#libraryRow QLabel { background: transparent; }
+        QLabel#libraryCount { color: #8a8d95; font-size: 8pt; }
+        QPushButton#tagRow {
+            background: transparent; border: none; border-radius: 5px;
+            padding: 4px 8px; text-align: left; color: #c8cbd0;
+        }
+        QPushButton#tagRow:hover { background: #27292e; }
+        QPushButton#tagRow:checked { background: #2b4060; color: #e0e3e8; }
+        QWidget#tagList { background: #1e2024; }
+        QToolButton#sidebarAdd, QToolButton#detailMore {
+            background: transparent; border: none; border-radius: 4px; padding: 4px;
+        }
+        QToolButton#sidebarAdd:hover, QToolButton#detailMore:hover { background: #30333a; }
+        QToolButton#sidebarAdd::menu-indicator, QToolButton#detailMore::menu-indicator { image: none; }
+        QTreeView#folderTree { background: #1e2024; border: none; outline: none; }
+        QTreeView#folderTree::item { padding: 4px 2px; border-radius: 4px; }
+        QTreeView#folderTree::item:hover { background: #27292e; }
+        QTreeView#folderTree::item:selected { background: #2b4060; color: #e0e3e8; }
+
+        /* ── Search ── */
+        QLineEdit#librarySearch { padding: 5px 8px; border-radius: 7px; }
+
+        /* ── Empty library ── */
+        QWidget#libraryEmpty { background: #1e2024; }
+        QLabel#emptyTitle { font-size: 14pt; font-weight: 600; color: #e0e3e8; }
+        QLabel#emptyText { color: #a4a7ae; font-size: 9.5pt; }
+
+        /* ── Detail pane ── */
+        QScrollArea#detailScroll, QWidget#detailPane { background: #1e2024; }
+        QLabel#detailHint { color: #8a8d95; }
+        QLabel#detailTitle { font-size: 11pt; font-weight: 600; color: #e0e3e8; }
+        QLabel#detailMeta { color: #8a8d95; font-size: 8.5pt; }
+        QLabel#groupName { font-weight: 600; }
+        QLabel#shareCode {
+            font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", monospace;
+            font-size: 9pt; color: #c8cbd0;
+        }
+        QFrame#detailCard {
+            background: #25272c; border: 1px solid #30333a; border-radius: 8px;
+        }
+        QFrame#detailCard QLabel { background: transparent; }
+        QLabel#cardTitle { font-size: 10pt; font-weight: 600; }
+        QLabel#cardText { color: #a4a7ae; }
 
         /* ── Input / combo ── */
         QComboBox {

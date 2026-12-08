@@ -48,7 +48,9 @@ public:
         /// bool — tags or notes written here that the server has not taken yet.
         /// Deliberately separate from SyncStateRole: metadata never blocks and
         /// never asks to be synced, it just rides along with the next one.
-        PendingMetaRole
+        PendingMetaRole,
+        /// The column's raw value, so dates and sizes sort as dates and sizes.
+        SortRole
     };
 
     /// How far this machine's copy of a PDF and the group's copy agree.
@@ -70,6 +72,9 @@ public:
     };
 
     explicit PdfModel(QObject* parent = nullptr);
+
+    /// "Today, 14:02", "Yesterday", "Tuesday", "3 Mar", "3 Mar 2025"; "—" when never.
+    static QString relativeDate(const QDateTime& when);
 
     // ── QAbstractTableModel interface ─────────────────────────────────────────
     int      rowCount   (const QModelIndex& parent = {}) const override;
