@@ -28,7 +28,9 @@ protected:
 private:
     void closeTab(int index);
     void updateTitle();
+    void applyFocusMode(bool on);
 
     DatabaseManager* m_db;
     QTabWidget*      m_tabs;
+    bool             m_focusFullScreen = false;
 };

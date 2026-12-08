@@ -51,9 +51,11 @@ public:
     void search(const QString& text);
     void setTool(PageView::Tool tool);
     void setFocusMode(bool on);
+    bool focusMode() const { return m_focusMode; }
 
 signals:
     void toolChanged(PageView::Tool tool);
+    void focusModeChanged(bool on);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -81,6 +83,7 @@ private:
     void updatePageLabel();
     void requestVisibleThumbnails();
     void restorePosition();
+    void savePosition();
     void saveSplitter();
 
     QString          m_filePath;

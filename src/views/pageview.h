@@ -1,5 +1,6 @@
 #pragma once
 #include <QAbstractScrollArea>
+#include <QFuture>
 #include <QHash>
 #include <QPdfDocument>
 #include <QPdfLink>
@@ -8,7 +9,8 @@
 #include <QPolygonF>
 
 class QPdfLinkModel;
-class QPdfPageRenderer;
+class QThreadPool;
+class QTimer;
 
 /// Something drawn over a page. Coordinates are fractions of the page (0..1),
 /// so they survive zoom, DPI and re-rendering.
@@ -32,6 +34,7 @@ public:
     enum class Tool { Select, Highlight, Underline, Note, Pen };
 
     explicit PageView(QWidget* parent = nullptr);
+    ~PageView() override;
 
     void setDocument(QPdfDocument* document);
     QPdfDocument* document() const { return m_doc; }
@@ -100,22 +103,38 @@ private:
     QPointF fromFraction(const QRectF& pageRect, QPointF fraction) const;
     QString markAt(QPoint pos) const;
     QPdfLink linkAt(QPoint pos) const;
-    void   requestRender(int page, const QRectF& rect);
+    struct RenderJob
+    {
+        int   page = -1;
+        QSize full;   ///< the whole page in device pixels
+        QRect clip;   ///< empty: the whole page, else one tile of it
+    };
+    static QImage render(QPdfDocument* doc, const RenderJob& job);
+    void   paintPage(QPainter& painter, int page, const QRectF& rect);
+    void   pumpRenders();
+    void   waitForRender();
+    void   startZooming();
     void   paintMarks(QPainter& painter, int page, const QRectF& rect);
     void   paintSearchHits(QPainter& painter, int page, const QRectF& rect);
     QRectF markBounds(const PageMark& mark, const QRectF& rect) const;
     QPointF threadPip(const PageMark& mark, const QRectF& rect) const;
 
     QPointer<QPdfDocument>    m_doc;
-    QPdfPageRenderer*         m_renderer = nullptr;
+    QThreadPool*              m_pool = nullptr;
     QPdfLinkModel*            m_links = nullptr;
     QPointer<QPdfSearchModel> m_search;
     int                       m_searchIndex = -1;
 
+    QList<QSizeF>             m_pointSizes;
     QList<QRectF>             m_pages;     ///< document coordinates at the current zoom
     QSizeF                    m_docSize;
-    QHash<int, QImage>        m_cache;
-    QHash<int, QSize>         m_requested;
+    QHash<int, QImage>        m_cache;     ///< whole pages, kept as previews while zoom changes
+    QHash<quint64, QImage>    m_tiles;
+    QList<RenderJob>          m_wanted;
+    QFuture<QImage>           m_rendering;
+    bool                      m_busy = false;
+    bool                      m_zooming = false;
+    QTimer*                   m_settle = nullptr;
 
     qreal m_zoom = 1.0;
     bool  m_fitWidth = true;

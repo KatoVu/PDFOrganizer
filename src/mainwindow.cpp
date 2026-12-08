@@ -169,6 +169,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
 MainWindow::~MainWindow() {
   saveLayout();
+  delete m_reader;
   m_db->close();
 }
 
@@ -1049,7 +1050,7 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
 
 void MainWindow::onFileActivated(const QString &filePath) {
   if (!m_reader) {
-    m_reader = new ReaderWindow(m_db, this);
+    m_reader = new ReaderWindow(m_db);
     connect(m_reader, &ReaderWindow::paneOpened, this, [this](ReaderPane *pane) {
       const QString uuid = m_db->ensureFileUuid(pane->filePath());
       if (uuid.isEmpty())

@@ -7,12 +7,15 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPdfDocument>
+#include <QPdfDocumentRenderOptions>
 #include <QPdfLinkModel>
-#include <QPdfPageRenderer>
 #include <QPdfSearchModel>
 #include <QPdfSelection>
 #include <QScrollBar>
+#include <QThreadPool>
+#include <QTimer>
 #include <QWheelEvent>
+#include <QtConcurrent>
 #include <cmath>
 
 namespace {
@@ -23,21 +26,31 @@ constexpr qreal kMaxZoom = 6.0;
 const QColor kSelection(77, 142, 255, 80);
 const QColor kSearchHit(77, 142, 255, 46);
 const QColor kSearchCurrent(77, 142, 255, 130);
+// Above this many device pixels a page is drawn in tiles, so deep zoom never renders a whole huge page.
+constexpr qint64 kWholePageBudget = 2400 * 3200;
+constexpr int kTile = 512;
+
+quint64 tileKey(int page, int fullWidth, int column, int row)
+{
+    return (quint64(page) << 48) | (quint64(fullWidth & 0xffff) << 32) | (quint64(column & 0xffff) << 16)
+        | quint64(row & 0xffff);
+}
 }
 
 PageView::PageView(QWidget* parent)
     : QAbstractScrollArea(parent)
-    , m_renderer(new QPdfPageRenderer(this))
+    , m_pool(new QThreadPool(this))
     , m_links(new QPdfLinkModel(this))
+    , m_settle(new QTimer(this))
 {
-    m_renderer->setRenderMode(QPdfPageRenderer::RenderMode::MultiThreaded);
-    connect(m_renderer, &QPdfPageRenderer::pageRendered, this,
-            [this](int page, QSize size, const QImage& image) {
-                if (m_requested.value(page) != size)
-                    return;
-                m_cache.insert(page, image);
-                viewport()->update();
-            });
+    // PDFium renders one page at a time anyway; one worker keeps the queue ours to reorder.
+    m_pool->setMaxThreadCount(1);
+    m_settle->setSingleShot(true);
+    m_settle->setInterval(120);
+    connect(m_settle, &QTimer::timeout, this, [this] {
+        m_zooming = false;
+        viewport()->update();
+    });
 
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     setFrameShape(QFrame::NoFrame);
@@ -48,25 +61,45 @@ PageView::PageView(QWidget* parent)
     horizontalScrollBar()->setSingleStep(40);
 }
 
+PageView::~PageView()
+{
+    waitForRender();
+}
+
+void PageView::waitForRender()
+{
+    m_wanted.clear();
+    m_rendering.waitForFinished();
+}
+
 void PageView::setDocument(QPdfDocument* document)
 {
+    waitForRender();
     if (m_doc)
         disconnect(m_doc, nullptr, this, nullptr);
     m_doc = document;
-    m_renderer->setDocument(document);
     m_links->setDocument(document);
     m_cache.clear();
-    m_requested.clear();
+    m_tiles.clear();
+    m_pointSizes.clear();
     clearSelection();
     if (m_doc) {
         connect(m_doc, &QPdfDocument::statusChanged, this, [this](QPdfDocument::Status status) {
+            waitForRender();
+            m_cache.clear();
+            m_tiles.clear();
+            m_pointSizes.clear();
             if (status == QPdfDocument::Status::Ready) {
-                m_cache.clear();
-                m_requested.clear();
-                relayout();
-                viewport()->update();
+                for (int i = 0; i < m_doc->pageCount(); ++i)
+                    m_pointSizes << m_doc->pagePointSize(i);
             }
+            relayout();
+            viewport()->update();
         });
+        if (m_doc->status() == QPdfDocument::Status::Ready) {
+            for (int i = 0; i < m_doc->pageCount(); ++i)
+                m_pointSizes << m_doc->pagePointSize(i);
+        }
     }
     relayout();
     viewport()->update();
@@ -80,17 +113,13 @@ qreal PageView::pixelsPerPoint() const
 void PageView::relayout()
 {
     m_pages.clear();
-    if (!m_doc || m_doc->status() != QPdfDocument::Status::Ready || m_doc->pageCount() == 0) {
+    if (m_pointSizes.isEmpty()) {
         m_docSize = {};
         updateScrollRanges();
         return;
     }
 
-    const int count = m_doc->pageCount();
-    QList<QSizeF> sizes;
-    sizes.reserve(count);
-    for (int i = 0; i < count; ++i)
-        sizes << m_doc->pagePointSize(i);
+    QList<QSizeF> sizes = m_pointSizes;
 
     if (m_fitWidth) {
         qreal widest = 0;
@@ -206,8 +235,11 @@ void PageView::zoomAround(qreal zoom, QPoint anchor)
         page = m_currentPage;
     const QPointF fraction = toFraction(page, anchor);
 
+    const qreal before = m_zoom;
     m_zoom = qBound(kMinZoom, zoom, kMaxZoom);
     relayout();
+    if (!qFuzzyCompare(before, m_zoom))
+        startZooming();
 
     if (page >= 0 && page < m_pages.size()) {
         const QPointF doc = fromFraction(m_pages[page], fraction);
@@ -343,13 +375,88 @@ void PageView::clearSelection()
     emit selectionCleared();
 }
 
-void PageView::requestRender(int page, const QRectF& rect)
+QImage PageView::render(QPdfDocument* doc, const RenderJob& job)
 {
-    const QSize want = (rect.size() * devicePixelRatioF()).toSize();
-    if (m_cache.value(page).size() == want || m_requested.value(page) == want)
+    QPdfDocumentRenderOptions options;
+    QSize size = job.full;
+    if (!job.clip.isEmpty()) {
+        options.setScaledSize(job.full);
+        options.setScaledClipRect(job.clip);
+        size = job.clip.size();
+    }
+    const QImage raw = doc->render(job.page, size, options);
+    // Opaque RGB32 blits without per-paint conversion; PDFium hands back unpremultiplied ARGB32.
+    QImage page(raw.size(), QImage::Format_RGB32);
+    page.fill(Qt::white);
+    QPainter(&page).drawImage(0, 0, raw);
+    return page;
+}
+
+void PageView::startZooming()
+{
+    m_zooming = true;
+    m_settle->start();
+}
+
+void PageView::pumpRenders()
+{
+    if (m_busy || m_wanted.isEmpty() || !m_doc)
         return;
-    m_requested.insert(page, want);
-    m_renderer->requestPage(page, want);
+    const RenderJob job = m_wanted.takeFirst();
+    m_busy = true;
+    QPdfDocument* doc = m_doc;
+    m_rendering = QtConcurrent::run(m_pool, [doc, job] { return render(doc, job); });
+    m_rendering.then(this, [this, job](const QImage& image) {
+        m_busy = false;
+        if (job.clip.isEmpty())
+            m_cache.insert(job.page, image);
+        else
+            m_tiles.insert(tileKey(job.page, job.full.width(), job.clip.x() / kTile, job.clip.y() / kTile), image);
+        viewport()->update();
+    });
+}
+
+void PageView::paintPage(QPainter& painter, int page, const QRectF& r)
+{
+    const qreal dpr = devicePixelRatioF();
+    const QSize full = (r.size() * dpr).toSize();
+    const QImage preview = m_cache.value(page);
+    if (preview.isNull())
+        painter.fillRect(r, Qt::white);
+    else
+        painter.drawImage(r, preview);
+    if (m_zooming)
+        return;
+
+    const qint64 area = qint64(full.width()) * full.height();
+    if (area <= kWholePageBudget) {
+        if (preview.size() != full)
+            m_wanted << RenderJob{page, full, {}};
+        return;
+    }
+    if (preview.isNull())
+        m_wanted << RenderJob{page, full.scaled(full * std::sqrt(double(kWholePageBudget) / area), Qt::KeepAspectRatio), {}};
+
+    const QRectF shown = r.intersected(QRectF(viewport()->rect()));
+    if (shown.isEmpty())
+        return;
+    const QRect device = QRectF((shown.topLeft() - r.topLeft()) * dpr, shown.size() * dpr).toAlignedRect();
+    const QRect bounds(QPoint(0, 0), full);
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    for (int row = device.top() / kTile; row <= device.bottom() / kTile; ++row) {
+        for (int column = device.left() / kTile; column <= device.right() / kTile; ++column) {
+            const QRect clip = QRect(column * kTile, row * kTile, kTile, kTile).intersected(bounds);
+            if (clip.isEmpty())
+                continue;
+            const QImage tile = m_tiles.value(tileKey(page, full.width(), column, row));
+            if (tile.isNull())
+                m_wanted << RenderJob{page, full, clip};
+            else
+                painter.drawImage(QRectF(r.topLeft() + QPointF(clip.topLeft()) / dpr, QSizeF(clip.size()) / dpr), tile);
+        }
+    }
+    painter.restore();
 }
 
 void PageView::paintEvent(QPaintEvent* event)
@@ -360,7 +467,8 @@ void PageView::paintEvent(QPaintEvent* event)
         return;
 
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, !m_zooming);
+    m_wanted.clear();
     const QRectF visible = viewport()->rect();
     int first = -1;
     int last = -1;
@@ -379,12 +487,7 @@ void PageView::paintEvent(QPaintEvent* event)
         painter.drawRoundedRect(r.adjusted(-1, 0, 1, 2), 2, 2);
         painter.setBrush(QColor(0, 0, 0, 16));
         painter.drawRoundedRect(r.adjusted(-3, 1, 3, 6), 4, 4);
-        painter.fillRect(r, Qt::white);
-
-        const QImage image = m_cache.value(i);
-        if (!image.isNull())
-            painter.drawImage(r, image);
-        requestRender(i, r);
+        paintPage(painter, i, r);
 
         paintSearchHits(painter, i, r);
         paintMarks(painter, i, r);
@@ -412,14 +515,24 @@ void PageView::paintEvent(QPaintEvent* event)
         }
     }
 
+    const qreal dpr = devicePixelRatioF();
     for (auto it = m_cache.begin(); it != m_cache.end();) {
-        if (it.key() < first - 3 || it.key() > last + 3) {
-            m_requested.remove(it.key());
+        if (it.key() < first - 2 || it.key() > last + 2)
             it = m_cache.erase(it);
-        } else {
+        else
             ++it;
-        }
     }
+    for (auto it = m_tiles.begin(); it != m_tiles.end();) {
+        const int page = int(it.key() >> 48);
+        const int width = int((it.key() >> 32) & 0xffff);
+        const bool current = page >= first && page <= last && page < m_pages.size()
+            && width == (int(qRound(m_pages[page].width() * dpr)) & 0xffff);
+        if (current || m_zooming)
+            ++it;
+        else
+            it = m_tiles.erase(it);
+    }
+    pumpRenders();
 }
 
 void PageView::paintSearchHits(QPainter& painter, int page, const QRectF& rect)
