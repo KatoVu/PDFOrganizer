@@ -106,11 +106,47 @@ def add_group_deleted_at() -> None:
         )
 
 
+def add_note_annotations() -> None:
+    """Give ``notes`` the anchor, thread and sync columns on a database that predates them."""
+    statements = [
+        "CREATE SEQUENCE IF NOT EXISTS notes_rev_seq",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS parent_id INTEGER "
+        "REFERENCES notes(id) ON DELETE CASCADE",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'note'",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS page INTEGER",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS geometry JSONB",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS quote TEXT",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS color VARCHAR(16)",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP WITH TIME ZONE",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS anchor_file_id INTEGER "
+        "REFERENCES files(id) ON DELETE SET NULL",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS client_id VARCHAR(64)",
+        "ALTER TABLE notes ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL "
+        "DEFAULT nextval('notes_rev_seq')",
+        "CREATE INDEX IF NOT EXISTS ix_notes_file_rev ON notes (group_file_id, rev)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_notes_group_client ON notes (group_id, client_id)",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+        has_check = connection.execute(
+            text("SELECT 1 FROM pg_constraint WHERE conname = 'ck_notes_kind'")
+        ).first()
+        if not has_check:
+            connection.execute(
+                text(
+                    "ALTER TABLE notes ADD CONSTRAINT ck_notes_kind "
+                    "CHECK (kind IN ('note', 'highlight', 'underline', 'ink'))"
+                )
+            )
+
+
 def main() -> int:
     reset = reset_file_identity_schema()
     Base.metadata.create_all(bind=engine)
     filled = backfill_share_codes()
     add_group_deleted_at()
+    add_note_annotations()
 
     tables = sorted(inspect(engine).get_table_names())
     print(f"Schema ready on {engine.url.render_as_string(hide_password=True)}")

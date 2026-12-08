@@ -1022,3 +1022,171 @@ def test_every_error_carries_code_and_message(client, alice):
         body = response.json()
         assert set(body) >= {"code", "message"}
         assert isinstance(body["message"], str) and body["message"]
+
+
+# ── Highlights, threads and sync ──────────────────────────────────────────────
+
+QUAD = [[0.1, 0.2], [0.5, 0.2], [0.5, 0.22], [0.1, 0.22]]
+
+
+def highlight(account, url, client_id=None, **extra):
+    payload = {
+        "kind": "highlight",
+        "page": 2,
+        "geometry": [QUAD],
+        "quote": "sparse attention",
+        "client_id": client_id or str(uuid_module.uuid4()),
+        **extra,
+    }
+    response = account.post(url, json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_a_highlight_starts_a_thread_everyone_can_reply_to(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    mark = highlight(alice, url)
+    assert mark["kind"] == "highlight"
+    assert mark["page"] == 2 and mark["geometry"] == [QUAD]
+    assert mark["body"] == "" and mark["anchor_current"]
+
+    reply = bob.post(url, json={"body": "Why block-sparse?", "parent_id": mark["id"]}).json()
+    nested = alice.post(url, json={"body": "See 4.2", "parent_id": reply["id"]}).json()
+    assert reply["parent_id"] == mark["id"]
+    # A reply to a reply joins the same thread.
+    assert nested["parent_id"] == mark["id"]
+
+    seen = bob.get(url).json()
+    assert [n["id"] for n in seen] == [mark["id"], reply["id"], nested["id"]]
+
+
+def test_sync_by_rev_returns_only_what_changed_including_deletions(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    mark = highlight(alice, url)
+    reply = bob.post(url, json={"body": "+1", "parent_id": mark["id"]}).json()
+    everything = bob.get(url, params={"since": 0}).json()
+    assert [n["id"] for n in everything] == [mark["id"], reply["id"]]
+    cursor = max(n["rev"] for n in everything)
+    assert bob.get(url, params={"since": cursor}).json() == []
+
+    alice.patch(f"/notes/{mark['id']}", json={"body": "Key idea"})
+    changed = bob.get(url, params={"since": cursor}).json()
+    assert [(n["id"], n["body"]) for n in changed] == [(mark["id"], "Key idea")]
+    cursor = changed[-1]["rev"]
+
+    assert alice.delete(f"/notes/{mark['id']}").status_code == 204
+    gone = bob.get(url, params={"since": cursor}).json()
+    assert {n["id"] for n in gone} == {mark["id"], reply["id"]}
+    assert all(n["deleted"] and n["body"] == "" and n["geometry"] is None for n in gone)
+    assert bob.get(url).json() == []
+
+
+def test_a_retried_create_returns_the_first_copy(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    first = highlight(alice, url, client_id="c0ffee-0001")
+    again = highlight(alice, url, client_id="c0ffee-0001")
+    assert again["id"] == first["id"]
+    assert len(alice.get(url).json()) == 1
+
+    stolen = bob.post(url, json={"body": "hi", "client_id": "c0ffee-0001"})
+    assert stolen.status_code == 409
+    assert stolen.json()["code"] == "client_id_taken"
+
+
+def test_anchors_are_validated(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    other = register_file(alice, group_id, content_hash=HASH_B, name="other.pdf")
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    mark = highlight(alice, url)
+
+    assert alice.post(url, json={"kind": "highlight"}).status_code == 422
+    assert alice.post(url, json={"kind": "ink", "page": 1}).status_code == 422
+    outside = {"kind": "highlight", "page": 0, "geometry": [[[1.4, 0.2]]]}
+    assert alice.post(url, json=outside).status_code == 422
+    anchored_reply = {"body": "x", "parent_id": mark["id"], "page": 0, "geometry": [QUAD]}
+    assert alice.post(url, json=anchored_reply).status_code == 422
+    assert alice.post(url, json={"body": "   "}).status_code == 400
+    assert alice.post(url, json={"body": "", "parent_id": mark["id"]}).status_code == 400
+
+    other_url = f"/groups/{group_id}/files/{other['id']}/notes"
+    wrong_file = bob.post(other_url, json={"body": "x", "parent_id": mark["id"]})
+    assert wrong_file.status_code == 404
+
+    pinned = alice.post(url, json={"body": "Typo here", "page": 0, "geometry": [[[0.3, 0.4]]]})
+    assert pinned.status_code == 201 and pinned.json()["kind"] == "note"
+
+
+def test_any_member_resolves_a_thread_but_only_the_author_edits_it(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    mark = highlight(alice, url)
+    reply = bob.post(url, json={"body": "done?", "parent_id": mark["id"]}).json()
+
+    resolved = bob.post(f"/notes/{mark['id']}/resolve", json={"resolved": True})
+    assert resolved.status_code == 200
+    assert resolved.json()["resolved_at"] is not None
+    assert resolved.json()["rev"] > mark["rev"]
+
+    assert bob.post(f"/notes/{reply['id']}/resolve", json={"resolved": True}).status_code == 400
+    assert bob.patch(f"/notes/{mark['id']}", json={"body": "mine now"}).status_code == 403
+
+    reopened = alice.post(f"/notes/{mark['id']}/resolve", json={"resolved": False}).json()
+    assert reopened["resolved_at"] is None
+
+
+def test_an_anchor_goes_stale_when_the_pdf_changes(alice):
+    group_id = shared_group(alice)
+    client_uuid = str(uuid_module.uuid4())
+    file = register_file(alice, group_id, uuid=client_uuid)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    highlight(alice, url)
+    alice.post(url, json={"body": "about the whole paper"})
+
+    register_file(alice, group_id, content_hash=HASH_B, uuid=client_uuid)
+    marks = {n["kind"]: n["anchor_current"] for n in alice.get(url).json()}
+    assert marks == {"highlight": False, "note": True}
+
+
+def _socket(client, account):
+    ws = client.websocket_connect("/ws")
+    session = ws.__enter__()
+    session.send_json({"type": "auth", "token": account.token})
+    return ws, session
+
+
+def test_presence_tells_the_group_who_is_reading(client, alice, bob, carol):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    # One event loop for every socket, so a broadcast can reach the others.
+    with client:
+        _presence_round_trip(client, alice, bob, carol, group_id, file)
+
+
+def _presence_round_trip(client, alice, bob, carol, group_id, file):
+    alice_ws, alice_socket = _socket(client, alice)
+    bob_ws, bob_socket = _socket(client, bob)
+    carol_ws, carol_socket = _socket(client, carol)
+    try:
+        # Carol is not a member, so her claim is ignored rather than broadcast.
+        carol_socket.send_json({"type": "viewing", "group_id": group_id, "file_id": file["id"]})
+        alice_socket.send_json({"type": "viewing", "group_id": group_id, "file_id": file["id"]})
+        event = bob_socket.receive_json()
+        assert event["type"] == "presence" and event["file_id"] == file["id"]
+        assert event["viewers"] == [{"user_id": alice.id, "name": "Alice"}]
+
+        alice_socket.send_json({"type": "left"})
+        assert bob_socket.receive_json()["viewers"] == []
+    finally:
+        for ws in (alice_ws, bob_ws, carol_ws):
+            ws.__exit__(None, None, None)
