@@ -607,6 +607,18 @@ QString styleSheet()
             border: 1px solid #3a3d42;
             border-radius: 10px;
         }
+        QWidget#askHeader { background: #1e2024; border-bottom: 1px solid #2d3035; }
+        QLabel#askHeaderTitle { color: #c4c7cc; font-weight: 600; font-size: 9pt; background: transparent; }
+        QFrame#askThreadCard {
+            background: #24262b;
+            border: 1px solid #2b2e33;
+            border-radius: 8px;
+        }
+        QFrame#askThreadCard:hover { border-color: #4a3f73; }
+        QFrame#askThreadCard[busy="true"] { border-color: #4a3f73; }
+        QFrame#askThreadCard QLabel { background: transparent; }
+        QLabel#askCardQuote { color: #c9ccd2; font-size: 9pt; }
+        QLabel#askBusy { color: #b9a4ff; font-size: 8pt; background: transparent; }
         QFrame#askFocus { background: #1f2a3a; border-radius: 6px; }
         QLabel#askFocusQuote { color: #c4c7cc; font-size: 8pt; background: transparent; }
         QLabel#threadAiBadge {

@@ -12,8 +12,8 @@ and writes one JSON answer per line on stdout, matched by ``id``:
 Each chat key gets a tab of its own. A key without a live tab starts a new conversation there
 with ``opening``, which carries the instructions and the context; a key whose tab is still open
 is sent ``followup``. ``opened`` says which of the two went. Several chats are answered at once,
-one thread taking turns between their tabs. The browser closes when stdin does, or after ten
-idle minutes.
+one thread taking turns between their tabs of one browser. The browser closes once the last chat
+is forgotten, when stdin closes, or after ten idle minutes.
 """
 
 from __future__ import annotations
@@ -173,6 +173,9 @@ class Bridge:
                 del self.pending[rid]
                 self.write({"id": rid, "error": "The conversation was closed.", "kind": "Forgotten"})
         self.drop(chat)
+        # The browser is the heavy part: it goes as soon as no conversation needs it.
+        if not self.tabs and not self.pending:
+            self.reset()
 
     def login(self) -> None:
         if self.pending:

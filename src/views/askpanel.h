@@ -15,8 +15,10 @@ class QScrollArea;
 class QVBoxLayout;
 class ReaderPane;
 
-/// The Ask drawer: a private conversation about the paper with an AI run from
-/// this computer, which the reader can sum up as a note for the group.
+/// The Ask drawer: private conversations with an AI run from this computer, one
+/// about the whole paper and one per passage the reader asked about. Several
+/// answer at once while the reader goes on reading; each passage's conversation
+/// is marked beside it on the page. They last as long as the paper stays open.
 class AskPanel : public QWidget
 {
     Q_OBJECT
@@ -25,10 +27,12 @@ public:
     AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db, const QString& fileUuid);
     ~AskPanel() override;
 
-    /// Explain a passage the reader selected, in this panel.
+    /// Explain a passage the reader selected, in a conversation of its own.
     void explain(const QString& selection, int page, const QList<QPolygonF>& shapes);
-    /// Point the next questions at a passage, so only it and its page are sent.
+    /// Start a conversation about a passage, so only it and its page are sent.
     void askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes);
+    /// Conversations that closing the paper throws away.
+    int openConversations() const;
 
 signals:
     /// The reader wants the AI settings.
@@ -38,56 +42,79 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    struct Anchor
+    struct Entry
     {
-        int              page = -1;
-        QList<QPolygonF> shapes;
-        QString          quote;
-        QString          asked;   ///< the reader's own question, kept with the answer if it is shared
+        QString role;    ///< "user" or "model"
+        QString text;    ///< what Gemini was asked, or its answer
+        QString shown;   ///< the question as its bubble shows it
+        bool    left = false;
     };
 
-    bool shared() const;
-    void clearFocus();
-    bool leaveComment(const QString& text, const Anchor& anchor);
-    void refreshState();
-    void ask(const QString& question);
-    void send(const QString& shown, const QString& question, const Anchor& anchor,
-              std::function<void(AiClient::Done, AiClient::Failed)> request);
-    void withPaperText(std::function<void(const QString&)> then);
-    QList<AiClient::Turn> recentTurns(qsizetype from = 0) const;
-    void addQuestion(const QString& text);
-    void addAnswer(const QString& text, const Anchor& anchor);
-    void writeNote();
-    void showNoteDraft(const QString& text);
-    void dropNote();
-    void scrollToEnd();
-    void clearConversation();
-    void signIn();
+    struct Thread
+    {
+        QString          id;   ///< its Gemini tab; its mark on the page is "ai:" + id
+        int              page = -1;   ///< -1: about the whole paper
+        QList<QPolygonF> shapes;
+        QString          quote;
+        QList<Entry>     entries;
+        QString          asking;   ///< the question being answered, as shown
+        QString          error;
+        QString          draft;
+        QString          note;
+        bool             hasNote = false;
+        bool             writingNote = false;
+
+        bool busy() const { return !asking.isEmpty() || writingNote; }
+        bool talked() const { return !entries.isEmpty() || busy(); }
+    };
+
+    Thread*     thread(const QString& id);
+    Thread&     paper() { return m_threads.first(); }
+    QString     newThread(int page, const QList<QPolygonF>& shapes, const QString& quote);
+    /// Show a conversation, or with an empty @p id the list of them.
+    void        open(const QString& id);
+    void        remove(const QString& id);
+    void        changed(const QString& id);
+    void        rebuild();
+    void        buildList();
+    void        buildThread(const Thread& thread);
+    QWidget*    threadCard(const Thread& thread);
+    void        addAnswer(const Thread& thread, int index);
+    void        addNoteDraft(const Thread& thread);
+    QString     stateText(const Thread& thread) const;
+    void        refreshState();
+    void        updateMarks();
+    void        ask(const QString& question);
+    /// @p retry goes back into the composer if asking fails.
+    void        send(const QString& id, const QString& shown, const QString& question, const QString& retry,
+                     std::function<void(AiClient::Done, AiClient::Failed)> request);
+    void        withPaperText(std::function<void(const QString&)> then);
+    QList<AiClient::Turn> turns(const Thread& thread) const;
+    void        writeNote();
+    QString     leaveComment(const Thread& thread, const QString& text, const QString& asked);
+    void        clearLayout();
+    void        scrollToEnd();
+    void        signIn();
 
     ReaderPane*      m_pane;
     AnnotationStore* m_store;
     DatabaseManager* m_db;
     QString          m_uuid;
     QString          m_paperText;
-    QString          m_chat;   ///< this conversation's Gemini tab
-    QList<AiClient::Turn> m_turns;
-    bool             m_busy = false;
-    Anchor           m_focus;
-    qsizetype        m_focusStart = 0;
+    QList<Thread>    m_threads;   ///< the whole paper's first, then passages as asked
+    QString          m_open;      ///< the conversation shown; empty for the list
 
     QFrame*         m_setup = nullptr;
     QLabel*         m_setupText = nullptr;
     QPushButton*    m_signInButton = nullptr;
+    QWidget*        m_header = nullptr;
+    QPushButton*    m_back = nullptr;
+    QLabel*         m_title = nullptr;
+    QPushButton*    m_removeButton = nullptr;
     QScrollArea*    m_scroll = nullptr;
-    QLabel*         m_privacy = nullptr;
-    QPushButton*    m_clearButton = nullptr;
-    QWidget*        m_empty = nullptr;
-    QVBoxLayout*    m_conversation = nullptr;
-    QFrame*         m_note = nullptr;
+    QVBoxLayout*    m_content = nullptr;
     QWidget*        m_composer = nullptr;
     QPushButton*    m_noteButton = nullptr;
-    QFrame*         m_focusChip = nullptr;
-    QLabel*         m_focusQuote = nullptr;
     QPlainTextEdit* m_input = nullptr;
     QPushButton*    m_askButton = nullptr;
 };

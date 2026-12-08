@@ -1054,6 +1054,16 @@ void ReaderPane::setSideVisible(const Surface& surface, bool visible)
     }
 }
 
+QStringList ReaderPane::closeWarnings() const
+{
+    QStringList warnings;
+    for (const auto& warning : m_closeWarnings) {
+        if (const QString text = warning(); !text.isEmpty())
+            warnings << text;
+    }
+    return warnings;
+}
+
 void ReaderPane::showSurface(QWidget* widget)
 {
     Surface* surface = surfaceFor(widget);

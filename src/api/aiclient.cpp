@@ -256,6 +256,7 @@ void AiClient::note(const QString& chat, const QList<Turn>& turns, const QString
 void AiClient::forget(const QString& chat)
 {
     m_paperChats.remove(chat);
+    m_queue.removeIf([&chat](const auto& queued) { return queued.second.chat == chat; });
     if (m_bridge)
         send({{QStringLiteral("op"), QStringLiteral("forget")}, {QStringLiteral("chat"), chat}}, {});
 }
@@ -279,11 +280,38 @@ void AiClient::ask(const QString& chat, const Prompt& prompt, Done done, Failed 
         failed(error);
         return;
     }
-    send({{QStringLiteral("op"), QStringLiteral("ask")},
-          {QStringLiteral("chat"), chat},
-          {QStringLiteral("opening"), prompt.opening},
-          {QStringLiteral("followup"), prompt.followUp}},
-         {chat, prompt, std::move(done), std::move(failed)});
+    m_queue.append({{{QStringLiteral("op"), QStringLiteral("ask")},
+                     {QStringLiteral("chat"), chat},
+                     {QStringLiteral("opening"), prompt.opening},
+                     {QStringLiteral("followup"), prompt.followUp}},
+                    {chat, prompt, std::move(done), std::move(failed)}});
+    pump();
+}
+
+bool AiClient::isQueued(const QString& chat) const
+{
+    return std::any_of(m_queue.cbegin(), m_queue.cend(), [&chat](const auto& queued) { return queued.second.chat == chat; });
+}
+
+void AiClient::pump()
+{
+    QSet<QString> answering;
+    for (const Waiting& waiting : std::as_const(m_waiting)) {
+        if (!waiting.chat.isEmpty())
+            answering.insert(waiting.chat);
+    }
+    for (qsizetype i = 0; i < m_queue.size() && answering.size() < kParallel && m_bridge;) {
+        // One question at a time per chat: a follow-up waits for the answer before it.
+        if (answering.contains(m_queue[i].second.chat)) {
+            ++i;
+            continue;
+        }
+        auto [request, waiting] = m_queue.takeAt(i);
+        const QString chat = waiting.chat;
+        answering.insert(chat);
+        send(std::move(request), std::move(waiting));
+        emit started(chat);
+    }
 }
 
 void AiClient::send(QJsonObject request, Waiting waiting)
@@ -421,12 +449,17 @@ void AiClient::readAnswers()
         if (answer.contains(QStringLiteral("error"))) {
             const QString kind = answer.value(QStringLiteral("kind")).toString();
             m_paperChats.remove(waiting.chat);
+            const QString message = failure(kind, answer.value(QStringLiteral("error")).toString());
             if (kind == QLatin1String("LoginRequiredError")) {
                 setFlag("ai/signedIn", false);
                 setFlag("ai/needsSignIn", true);
+                for (const auto& queued : std::exchange(m_queue, {})) {
+                    if (queued.second.failed)
+                        queued.second.failed(message);
+                }
             }
             if (waiting.failed && kind != QLatin1String("Forgotten"))
-                waiting.failed(failure(kind, answer.value(QStringLiteral("error")).toString()));
+                waiting.failed(message);
             continue;
         }
         if (!waiting.chat.isEmpty()) {
@@ -447,14 +480,20 @@ void AiClient::readAnswers()
         else
             waiting.done(text);
     }
+    pump();
 }
 
 void AiClient::failAll(const QString& message)
 {
     const QHash<int, Waiting> waiting = std::exchange(m_waiting, {});
+    const auto queued = std::exchange(m_queue, {});
     for (const Waiting& request : waiting) {
         if (request.failed)
             request.failed(message);
+    }
+    for (const auto& request : queued) {
+        if (request.second.failed)
+            request.second.failed(message);
     }
 }
 

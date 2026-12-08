@@ -8,7 +8,9 @@ class ApiClient;
 class DatabaseManager;
 class QFrame;
 class QLabel;
+class QPlainTextEdit;
 class QPushButton;
+class QVBoxLayout;
 class ReaderPane;
 
 /// The Paper drawer: what the open file is, as the group knows it, and ways
@@ -42,6 +44,8 @@ private:
     void buildCiteCard();
     void closeCite();
     void flash(QPushButton* button, const QString& text);
+    void refreshSummary();
+    void addToSummary();
 
     ReaderPane*      m_pane;
     AnnotationStore* m_store;
@@ -61,6 +65,10 @@ private:
     QLabel*      m_abstractHeading = nullptr;
     QLabel*      m_abstract = nullptr;
     QLabel*      m_source = nullptr;
+    QVBoxLayout* m_summary = nullptr;
+    QLabel*      m_summaryEmpty = nullptr;
+    QPlainTextEdit* m_summaryEdit = nullptr;
+    QPushButton* m_summaryAdd = nullptr;
     QPushButton* m_copyReference = nullptr;
     QPushButton* m_copyBibTeX = nullptr;
     QPushButton* m_edit = nullptr;

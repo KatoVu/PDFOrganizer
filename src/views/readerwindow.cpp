@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QSettings>
@@ -151,10 +152,30 @@ void ReaderWindow::showToolTab(ReaderPane* owner, QWidget* page, const QString& 
     m_tabs->setCurrentIndex(index);
 }
 
+bool ReaderWindow::confirmClose(const QList<ReaderPane*>& panes)
+{
+    QStringList lost;
+    for (ReaderPane* pane : panes)
+        lost += pane->closeWarnings();
+    if (lost.isEmpty())
+        return true;
+    QMessageBox box(QMessageBox::Warning, panes.size() == 1 ? tr("Close the paper?") : tr("Close the reader?"),
+                    tr("These are kept only while the paper is open, and closing removes them:"), QMessageBox::NoButton,
+                    this);
+    box.setInformativeText(QStringLiteral("• ") + lost.join(QStringLiteral("\n• ")));
+    QPushButton* close = box.addButton(tr("Close and remove"), QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == close;
+}
+
 void ReaderWindow::closeTab(int index)
 {
     QWidget* page = m_tabs->widget(index);
     if (!page)
+        return;
+    if (auto* pane = qobject_cast<ReaderPane*>(page); pane && !confirmClose({pane}))
         return;
     m_tabs->removeTab(index);
     if (ReaderPane* owner = m_toolOwners.take(page)) {
@@ -333,6 +354,10 @@ void ReaderWindow::updateTitle()
 
 void ReaderWindow::closeEvent(QCloseEvent* event)
 {
+    if (!confirmClose(panes())) {
+        event->ignore();
+        return;
+    }
     QSettings().setValue(QStringLiteral("reader/geometry"), saveGeometry());
     const QSignalBlocker block(m_tabs);
     m_toolOwners.clear();

@@ -18,12 +18,13 @@ struct PageMark
 {
     QString          id;
     int              page = -1;
-    QString          kind;        ///< "highlight", "underline", "note" or "ink"
+    QString          kind;        ///< "highlight", "underline", "note", "ink", or "ai" for a private AI thread
     QList<QPolygonF> shapes;      ///< quads, ink strokes, or one point for a note
     QColor           color;
     bool             mine = false;
     bool             hasThread = false;
     int              comments = 0;    ///< messages in its thread, shown on its marker
+    bool             busy = false;    ///< its marker spins: an answer is being written
 };
 
 class PageView : public QAbstractScrollArea
@@ -57,6 +58,8 @@ public:
 
     void setOwnColor(const QColor& color) { m_ownColor = color; }
     void setMarks(const QList<PageMark>& marks);
+    /// Marks kept apart from setMarks(), such as the reader's AI threads.
+    void setExtraMarks(const QList<PageMark>& marks);
     void setFocusedMark(const QString& id);
     QString focusedMark() const { return m_focusedMark; }
     /// Scroll so the mark is on screen.
@@ -129,6 +132,7 @@ private:
     /// Where each thread's marker sits in the margin beside @p page, nudged apart so none overlap.
     QHash<QString, QRectF> threadMarkers(int page, const QRectF& rect) const;
     void paintBubble(QPainter& painter, const QRectF& box, const PageMark& mark, bool loud) const;
+    void paintAiMarker(QPainter& painter, const QRectF& box, const PageMark& mark, bool loud) const;
 
     QPointer<QPdfDocument>    m_doc;
     QThreadPool*              m_pool = nullptr;
@@ -155,6 +159,8 @@ private:
     QColor m_ownColor = QColor(0xf5, 0xc2, 0x1b);
 
     QList<PageMark> m_marks;
+    QList<PageMark> m_extraMarks;
+    QTimer*         m_spinner = nullptr;
     QString         m_focusedMark;
     QString         m_hoverMark;
 

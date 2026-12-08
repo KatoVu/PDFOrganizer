@@ -57,6 +57,9 @@ public:
     void addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler);
     void addPopoverWidget(PopoverSlot slot, QWidget* widget);
     void hidePopover();
+    /// Before the paper closes, each of these may name something closing it throws away.
+    void addCloseWarning(std::function<QString()> warning) { m_closeWarnings << std::move(warning); }
+    QStringList closeWarnings() const;
     /// Esc asks these first, most recent last; one that returns true has used the key.
     void addEscapeHandler(std::function<bool()> handler) { m_escapeHandlers << std::move(handler); }
     /// Space in the title strip for presence avatars and similar.
@@ -154,6 +157,7 @@ private:
     QTabWidget*   m_leftDrawer = nullptr;
     QWidget*      m_center = nullptr;
     QList<std::function<bool()>> m_escapeHandlers;
+    QList<std::function<QString()>> m_closeWarnings;
     QStackedWidget* m_centerStack = nullptr;
     QLabel*       m_errorLabel = nullptr;
 

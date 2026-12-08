@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPdfDocument>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -27,6 +28,7 @@
 namespace {
 
 constexpr int kTurnsSent = 20;
+const QColor kAiColor(0xb9, 0xa4, 0xff);
 
 QString clip(const QString& text, int length)
 {
@@ -44,6 +46,11 @@ QString joinPages(const QStringList& pages, int limit)
     return text.left(limit);
 }
 
+QString newId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
 QPushButton* button(const QString& text, const QString& name, QWidget* parent)
 {
     auto* button = new QPushButton(text, parent);
@@ -57,13 +64,8 @@ QLabel* label(const QString& text, const QString& name, QWidget* parent)
     auto* label = new QLabel(text, parent);
     label->setObjectName(name);
     label->setWordWrap(true);
+    label->setMinimumWidth(1);
     return label;
-}
-
-void restyle(QWidget* widget)
-{
-    widget->style()->unpolish(widget);
-    widget->style()->polish(widget);
 }
 
 }
@@ -73,9 +75,15 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     , m_store(store)
     , m_db(db)
     , m_uuid(fileUuid)
-    , m_chat(QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
     setObjectName(QStringLiteral("askPanel"));
+    Thread whole;
+    whole.id = newId();
+    m_threads << whole;
+    m_open = whole.id;
+    // Conversations used to be kept on disk; now they last only while the paper is open.
+    m_db->clearAiLines(m_uuid, QStringLiteral("chat"));
+
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
@@ -87,7 +95,7 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     setupLayout->setSpacing(10);
     setupLayout->addWidget(label(tr("Sign in to keep asking"), QStringLiteral("askTitle"), m_setup));
     setupLayout->addWidget(label(tr("Gemini, which answers Ask AI from a browser on this computer, wants a Google "
-                                    "sign-in before it answers again. Your conversation stays here until you choose "
+                                    "sign-in before it answers again. Your conversations stay here until you choose "
                                     "to leave a note for the group."),
                                  QStringLiteral("askBody"), m_setup));
     m_signInButton = button(tr("Sign in to Gemini…"), QStringLiteral("askCta"), m_setup);
@@ -102,6 +110,23 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     connect(m_signInButton, &QPushButton::clicked, this, &AskPanel::signIn);
     connect(setupButton, &QPushButton::clicked, this, &AskPanel::setupRequested);
 
+    m_header = new QWidget(this);
+    m_header->setObjectName(QStringLiteral("askHeader"));
+    auto* head = new QHBoxLayout(m_header);
+    head->setContentsMargins(6, 6, 8, 6);
+    head->setSpacing(4);
+    m_back = button({}, QStringLiteral("threadAction"), m_header);
+    m_back->setToolTip(tr("Every conversation about this paper"));
+    head->addWidget(m_back);
+    m_title = label({}, QStringLiteral("askHeaderTitle"), m_header);
+    m_title->setWordWrap(false);
+    head->addWidget(m_title, 1);
+    m_removeButton = button({}, QStringLiteral("threadAction"), m_header);
+    head->addWidget(m_removeButton);
+    root->addWidget(m_header);
+    connect(m_back, &QPushButton::clicked, this, [this] { open({}); });
+    connect(m_removeButton, &QPushButton::clicked, this, [this] { remove(m_open); });
+
     m_scroll = new QScrollArea(this);
     m_scroll->setObjectName(QStringLiteral("threadScroll"));
     m_scroll->setWidgetResizable(true);
@@ -112,35 +137,9 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(12, 10, 12, 12);
     layout->setSpacing(10);
-
-    auto* head = new QHBoxLayout;
-    m_privacy = label({}, QStringLiteral("threadMeta"), content);
-    head->addWidget(m_privacy, 1);
-    m_clearButton = button(tr("Clear"), QStringLiteral("threadAction"), content);
-    m_clearButton->setToolTip(tr("Forget this conversation"));
-    head->addWidget(m_clearButton, 0, Qt::AlignTop);
-    layout->addLayout(head);
-
-    m_empty = new QWidget(content);
-    auto* emptyLayout = new QVBoxLayout(m_empty);
-    emptyLayout->setContentsMargins(0, 10, 0, 0);
-    emptyLayout->setSpacing(6);
-    emptyLayout->addWidget(label(tr("Ask about this paper"), QStringLiteral("askTitle"), m_empty));
-    emptyLayout->addWidget(label(tr("Or select a passage and choose Explain or Ask AI: then only that passage "
-                                    "and its page are sent."),
-                                 QStringLiteral("threadMeta"), m_empty));
-    emptyLayout->addSpacing(4);
-    for (const QString& starter : {tr("What problem does this paper solve?"), tr("How does the method work?"),
-                                   tr("What are the key results?"), tr("What are the limitations?")}) {
-        auto* chip = button(starter, QStringLiteral("askStarter"), m_empty);
-        connect(chip, &QPushButton::clicked, this, [this, starter] { ask(starter); });
-        emptyLayout->addWidget(chip);
-    }
-    layout->addWidget(m_empty);
-
-    m_conversation = new QVBoxLayout;
-    m_conversation->setSpacing(10);
-    layout->addLayout(m_conversation);
+    m_content = new QVBoxLayout;
+    m_content->setSpacing(10);
+    layout->addLayout(m_content);
     layout->addStretch();
     m_scroll->setWidget(content);
     root->addWidget(m_scroll, 1);
@@ -152,22 +151,8 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     composerLayout->setSpacing(8);
     m_noteButton = button({}, QStringLiteral("askCta"), m_composer);
     composerLayout->addWidget(m_noteButton);
-    m_focusChip = new QFrame(m_composer);
-    m_focusChip->setObjectName(QStringLiteral("askFocus"));
-    auto* chipLayout = new QHBoxLayout(m_focusChip);
-    chipLayout->setContentsMargins(8, 4, 2, 4);
-    chipLayout->setSpacing(4);
-    m_focusQuote = label({}, QStringLiteral("askFocusQuote"), m_focusChip);
-    chipLayout->addWidget(m_focusQuote, 1);
-    auto* unfocus = button(QStringLiteral("×"), QStringLiteral("threadAction"), m_focusChip);
-    unfocus->setToolTip(tr("Ask about the whole paper instead"));
-    chipLayout->addWidget(unfocus, 0, Qt::AlignTop);
-    connect(unfocus, &QPushButton::clicked, this, &AskPanel::clearFocus);
-    m_focusChip->hide();
-    composerLayout->addWidget(m_focusChip);
     m_input = new QPlainTextEdit(m_composer);
     m_input->setObjectName(QStringLiteral("threadEditor"));
-    m_input->setPlaceholderText(tr("Ask about this paper…"));
     m_input->setTabChangesFocus(true);
     m_input->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_input->setFixedHeight(60);
@@ -181,20 +166,19 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
     root->addWidget(m_composer);
 
     connect(m_noteButton, &QPushButton::clicked, this, &AskPanel::writeNote);
-    connect(m_clearButton, &QPushButton::clicked, this, &AskPanel::clearConversation);
     connect(m_askButton, &QPushButton::clicked, this, [this] { ask(m_input->toPlainText().trimmed()); });
     connect(AiClient::instance(), &AiClient::settingsChanged, this, &AskPanel::refreshState);
     connect(AiClient::instance(), &AiClient::signedInChanged, this, &AskPanel::refreshState);
-
-    for (const DatabaseManager::AiLine& line : m_db->aiLines(m_uuid)) {
-        if (line.kind != QLatin1String("chat"))
-            continue;
-        m_turns.append({line.role, line.text});
-        if (line.role == QLatin1String("user"))
-            addQuestion(line.text);
-        else
-            addAnswer(line.text, {});
-    }
+    connect(AiClient::instance(), &AiClient::started, this, [this](const QString& chat) {
+        if (thread(chat))
+            changed(chat);
+    });
+    connect(m_pane->view(), &PageView::markActivated, this, [this](const QString& id) {
+        if (!id.startsWith(QLatin1String("ai:")) || !thread(id.mid(3)))
+            return;
+        m_pane->showSurface(this);
+        open(id.mid(3));
+    });
 
     pane->addSurface(this, ReaderPane::SurfaceKind::Side, ReaderStyle::Icon::Sparkle, tr("Ask AI"),
                      QStringLiteral("reader.ask"));
@@ -208,12 +192,46 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
         askAbout(view->selectedText(), view->selectionPage(), view->selectionShapes());
         view->clearSelection();
     });
+    pane->addCloseWarning([this] {
+        const int open = openConversations();
+        if (open == 0)
+            return QString();
+        return (open == 1 ? tr("An AI conversation about “%1”") : tr("%1 AI conversations about “%2”").arg(open))
+            .arg(m_pane->title());
+    });
+    rebuild();
     refreshState();
 }
 
 AskPanel::~AskPanel()
 {
-    AiClient::instance()->forget(m_chat);
+    for (const Thread& thread : std::as_const(m_threads))
+        AiClient::instance()->forget(thread.id);
+}
+
+int AskPanel::openConversations() const
+{
+    return int(std::count_if(m_threads.cbegin(), m_threads.cend(), [](const Thread& t) { return t.talked(); }));
+}
+
+AskPanel::Thread* AskPanel::thread(const QString& id)
+{
+    for (Thread& thread : m_threads) {
+        if (thread.id == id)
+            return &thread;
+    }
+    return nullptr;
+}
+
+QString AskPanel::newThread(int page, const QList<QPolygonF>& shapes, const QString& quote)
+{
+    Thread thread;
+    thread.id = newId();
+    thread.page = page;
+    thread.shapes = shapes;
+    thread.quote = quote.left(5000);
+    m_threads << thread;
+    return thread.id;
 }
 
 void AskPanel::signIn()
@@ -239,52 +257,377 @@ void AskPanel::signIn()
         });
 }
 
-bool AskPanel::shared() const
+void AskPanel::open(const QString& id)
 {
-    return m_store->targetFor(m_uuid).isValid();
+    if (Thread* current = thread(m_open))
+        current->draft = m_input->toPlainText();
+    // A passage asked about but never asked anything goes when the reader moves on.
+    m_threads.removeIf([&id](const Thread& t) {
+        return t.page >= 0 && t.id != id && !t.talked() && t.draft.trimmed().isEmpty();
+    });
+    m_open = thread(id) ? id : QString();
+    if (m_open.isEmpty() && m_threads.size() == 1)
+        m_open = paper().id;
+    const Thread* shown = thread(m_open);
+    m_input->setPlainText(shown ? shown->draft : QString());
+    m_input->moveCursor(QTextCursor::End);
+    if (shown && shown->page >= 0) {
+        m_pane->view()->setFocusedMark(QStringLiteral("ai:") + shown->id);
+        m_pane->view()->revealMark(QStringLiteral("ai:") + shown->id);
+    }
+    rebuild();
+    refreshState();
+    updateMarks();
+}
+
+void AskPanel::remove(const QString& id)
+{
+    Thread* doomed = thread(id);
+    if (!doomed)
+        return;
+    AiClient::instance()->forget(id);
+    if (doomed->page < 0) {
+        Thread fresh;
+        fresh.id = newId();
+        *doomed = fresh;
+        if (m_open == id)
+            m_open = fresh.id;
+        m_input->clear();
+        rebuild();
+        refreshState();
+        return;
+    }
+    m_threads.removeIf([&id](const Thread& t) { return t.id == id; });
+    if (m_open == id) {
+        m_open.clear();
+        open({});
+    } else {
+        changed({});
+    }
+}
+
+void AskPanel::changed(const QString& id)
+{
+    if (m_open.isEmpty() || m_open == id)
+        rebuild();
+    refreshState();
+    updateMarks();
 }
 
 void AskPanel::refreshState()
 {
     const bool ready = !AiClient::needsSignIn();
+    const Thread* shown = thread(m_open);
     m_setup->setVisible(!ready);
+    m_header->setVisible(ready);
     m_scroll->setVisible(ready);
-    m_composer->setVisible(ready);
+    m_composer->setVisible(ready && shown);
     if (!ready)
         return;
 
-    m_privacy->setText(tr("Asked through Gemini in a browser on this computer. Only you see this conversation."));
-    m_privacy->setToolTip(tr("Your questions and the parts of the paper they need go to gemini.google.com under "
-                             "your Google account. Nothing goes to the PDF Organizer server or the group unless "
-                             "you leave a note."));
+    m_back->setText(tr("‹ All (%1)").arg(m_threads.size()));
+    m_back->setVisible(shown && m_threads.size() > 1);
+    if (!shown) {
+        m_title->setText(tr("Conversations"));
+        m_removeButton->hide();
+        return;
+    }
+    m_title->setText(shown->page < 0 ? tr("The whole paper") : tr("Passage on page %1").arg(shown->page + 1));
+    m_removeButton->setText(shown->page < 0 ? tr("Clear") : tr("Remove"));
+    m_removeButton->setToolTip(shown->page < 0 ? tr("Forget this conversation and start over")
+                                               : tr("Forget this conversation and take its mark off the page"));
+    m_removeButton->setVisible(shown->page >= 0 || shown->talked());
 
-    const bool talking = !m_conversation->isEmpty();
-    const bool answered = std::any_of(m_turns.cbegin(), m_turns.cend(),
-                                      [](const AiClient::Turn& t) { return t.role == QLatin1String("model"); });
-    m_empty->setVisible(!talking);
-    m_clearButton->setVisible(talking);
-    m_noteButton->setText(shared() ? tr("Summarize as a note for the group") : tr("Summarize as a note on this paper"));
-    m_noteButton->setToolTip(tr("Sum up what this conversation found out as a note others reading the paper can "
-                                "see. You can edit it before it is left."));
-    m_noteButton->setVisible(answered && !m_note);
-    m_noteButton->setEnabled(!m_busy);
-    m_askButton->setEnabled(!m_busy);
+    m_input->setPlaceholderText(shown->page < 0 ? tr("Ask about this paper…") : tr("Ask about this passage…"));
+    const bool answered = std::any_of(shown->entries.cbegin(), shown->entries.cend(),
+                                      [](const Entry& e) { return e.role == QLatin1String("model"); });
+    m_noteButton->setText(shown->writingNote ? tr("Writing the note…")
+                          : shown->page < 0  ? tr("Sum up as the paper's summary")
+                                             : tr("Sum up as a comment on this passage"));
+    m_noteButton->setToolTip(shown->page < 0
+                                 ? tr("Draft what this conversation found out for the paper's summary, which the "
+                                      "group sees in the library. You can edit it first.")
+                                 : tr("Draft what this conversation found out as a comment on the passage, for the "
+                                      "others reading the paper. You can edit it first."));
+    m_noteButton->setVisible(answered && !shown->hasNote);
+    m_noteButton->setEnabled(!shown->busy());
+    m_askButton->setEnabled(!shown->busy());
+}
+
+void AskPanel::updateMarks()
+{
+    QList<PageMark> marks;
+    for (const Thread& t : std::as_const(m_threads)) {
+        if (t.page < 0 || t.shapes.isEmpty())
+            continue;
+        PageMark mark;
+        mark.id = QStringLiteral("ai:") + t.id;
+        mark.page = t.page;
+        mark.kind = QStringLiteral("ai");
+        mark.shapes = t.shapes;
+        mark.color = kAiColor;
+        mark.hasThread = true;
+        mark.comments = int(std::count_if(t.entries.cbegin(), t.entries.cend(),
+                                          [](const Entry& e) { return e.role == QLatin1String("user"); }));
+        mark.busy = t.busy();
+        marks << mark;
+    }
+    m_pane->view()->setExtraMarks(marks);
+}
+
+QString AskPanel::stateText(const Thread& thread) const
+{
+    if (thread.writingNote)
+        return tr("Writing a note…");
+    if (!thread.asking.isEmpty())
+        return AiClient::instance()->isQueued(thread.id) ? tr("Waiting for a free tab…") : tr("Answering…");
+    if (!thread.error.isEmpty())
+        return tr("Did not answer");
+    const auto asked = std::count_if(thread.entries.cbegin(), thread.entries.cend(),
+                                     [](const Entry& e) { return e.role == QLatin1String("user"); });
+    return asked == 0 ? tr("Nothing asked yet") : asked == 1 ? tr("1 question") : tr("%1 questions").arg(asked);
+}
+
+void AskPanel::clearLayout()
+{
+    while (QLayoutItem* item = m_content->takeAt(0)) {
+        if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item->layout();
+        delete item;
+    }
+}
+
+void AskPanel::rebuild()
+{
+    clearLayout();
+    if (const Thread* shown = thread(m_open))
+        buildThread(*shown);
+    else
+        buildList();
+}
+
+void AskPanel::buildList()
+{
+    QWidget* parent = m_scroll->widget();
+    m_content->addWidget(label(tr("Only you see these. They are removed when you close the paper, unless you "
+                                  "leave one as a comment."),
+                               QStringLiteral("threadMeta"), parent));
+    for (const Thread& t : std::as_const(m_threads))
+        m_content->addWidget(threadCard(t));
+    m_content->addWidget(label(tr("Select a passage and choose Ask AI or Explain to start another. Gemini answers "
+                                  "up to %1 at once while you read.")
+                                   .arg(AiClient::kParallel),
+                               QStringLiteral("threadMeta"), parent));
+}
+
+QWidget* AskPanel::threadCard(const Thread& t)
+{
+    auto* card = new QFrame(m_scroll->widget());
+    card->setObjectName(QStringLiteral("askThreadCard"));
+    card->setCursor(Qt::PointingHandCursor);
+    card->setProperty("busy", t.busy());
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(10, 8, 6, 9);
+    layout->setSpacing(4);
+    auto* top = new QHBoxLayout;
+    top->setSpacing(6);
+    auto* name = label(t.page < 0 ? tr("The whole paper") : tr("Page %1").arg(t.page + 1),
+                       QStringLiteral("threadAuthor"), card);
+    auto* state = label(stateText(t), t.busy() ? QStringLiteral("askBusy")
+                                      : t.error.isEmpty() ? QStringLiteral("threadMeta")
+                                                          : QStringLiteral("askError"),
+                        card);
+    name->setWordWrap(false);
+    state->setWordWrap(false);
+    top->addWidget(name);
+    top->addStretch();
+    top->addWidget(state);
+    if (t.page >= 0) {
+        auto* close = button(QStringLiteral("×"), QStringLiteral("threadAction"), card);
+        close->setToolTip(tr("Remove this conversation"));
+        connect(close, &QPushButton::clicked, this, [this, id = t.id] { remove(id); });
+        top->addWidget(close);
+    }
+    layout->addLayout(top);
+    if (!t.quote.isEmpty())
+        layout->addWidget(label(QStringLiteral("“%1”").arg(clip(t.quote, 140)), QStringLiteral("askCardQuote"), card));
+    QString last = t.asking;
+    for (auto it = t.entries.crbegin(); last.isEmpty() && it != t.entries.crend(); ++it) {
+        if (it->role == QLatin1String("user"))
+            last = it->shown;
+    }
+    if (!last.isEmpty())
+        layout->addWidget(label(clip(last, 120), QStringLiteral("threadMeta"), card));
+    else if (t.page < 0)
+        layout->addWidget(label(tr("Ask about the paper as a whole"), QStringLiteral("threadMeta"), card));
+    card->installEventFilter(this);
+    card->setProperty("thread", t.id);
+    return card;
+}
+
+void AskPanel::buildThread(const Thread& t)
+{
+    QWidget* parent = m_scroll->widget();
+    if (!t.quote.isEmpty()) {
+        auto* quote = label(QStringLiteral("“%1”").arg(clip(t.quote, 400)), QStringLiteral("threadQuote"), parent);
+        quote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_content->addWidget(quote);
+    } else if (!t.talked()) {
+        auto* empty = new QWidget(parent);
+        auto* layout = new QVBoxLayout(empty);
+        layout->setContentsMargins(0, 6, 0, 0);
+        layout->setSpacing(6);
+        layout->addWidget(label(tr("Ask about this paper"), QStringLiteral("askTitle"), empty));
+        layout->addWidget(label(tr("Or select a passage and choose Explain or Ask AI: it gets a conversation of its "
+                                   "own, marked beside the passage, and only it and its page are sent."),
+                                QStringLiteral("threadMeta"), empty));
+        layout->addSpacing(4);
+        for (const QString& starter : {tr("What problem does this paper solve?"), tr("How does the method work?"),
+                                       tr("What are the key results?"), tr("What are the limitations?")}) {
+            auto* chip = button(starter, QStringLiteral("askStarter"), empty);
+            connect(chip, &QPushButton::clicked, this, [this, starter] { ask(starter); });
+            layout->addWidget(chip);
+        }
+        m_content->addWidget(empty);
+    }
+    if (t.page < 0 && t.talked())
+        m_content->addWidget(label(tr("Asked through Gemini in a browser on this computer. Only you see this."),
+                                   QStringLiteral("threadMeta"), parent));
+
+    for (int i = 0; i < t.entries.size(); ++i) {
+        const Entry& entry = t.entries[i];
+        if (entry.role == QLatin1String("user")) {
+            auto* bubble = label(entry.shown, QStringLiteral("askQuestion"), parent);
+            bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            m_content->addWidget(bubble);
+        } else {
+            addAnswer(t, i);
+        }
+    }
+    if (!t.asking.isEmpty()) {
+        auto* bubble = label(t.asking, QStringLiteral("askQuestion"), parent);
+        bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_content->addWidget(bubble);
+        m_content->addWidget(label(stateText(t), QStringLiteral("askBusy"), parent));
+    }
+    if (!t.error.isEmpty())
+        m_content->addWidget(label(t.error, QStringLiteral("askError"), parent));
+    if (t.writingNote)
+        m_content->addWidget(label(stateText(t), QStringLiteral("askBusy"), parent));
+    if (t.hasNote)
+        addNoteDraft(t);
+    scrollToEnd();
+}
+
+void AskPanel::addAnswer(const Thread& t, int index)
+{
+    const Entry& entry = t.entries[index];
+    auto* bubble = new QFrame(m_scroll->widget());
+    bubble->setObjectName(QStringLiteral("askAnswer"));
+    auto* layout = new QVBoxLayout(bubble);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+    auto* body = new WrapText(bubble);
+    body->setObjectName(QStringLiteral("askBody"));
+    body->setRichText(entry.text, {}, false);
+    layout->addWidget(body);
+
+    auto* actions = new QHBoxLayout;
+    actions->setSpacing(2);
+    auto* copy = button(tr("Copy"), QStringLiteral("threadAction"), bubble);
+    auto* leave = button(entry.left ? (t.page < 0 ? tr("Added to the summary") : tr("Left as a comment"))
+                         : t.page < 0 ? tr("Add to the paper's summary")
+                                      : tr("Leave as comment"),
+                         QStringLiteral("threadAction"), bubble);
+    leave->setEnabled(!entry.left);
+    leave->setToolTip(t.page < 0 ? tr("Add this answer to the paper's summary, which the group sees in the library, "
+                                      "marked as written by AI")
+                                 : tr("Leave this answer as a comment on the passage, marked as written by AI"));
+    actions->addWidget(copy);
+    actions->addWidget(leave);
+    actions->addStretch();
+    layout->addLayout(actions);
+    m_content->addWidget(bubble);
+
+    const QString asked = index > 0 ? t.entries[index - 1].shown : QString();
+    connect(copy, &QPushButton::clicked, this, [this, text = entry.text] {
+        QApplication::clipboard()->setText(text);
+        m_pane->showToast(tr("Answer copied"));
+    });
+    connect(leave, &QPushButton::clicked, this, [this, id = t.id, index, asked] {
+        Thread* t = thread(id);
+        if (!t || index >= t->entries.size() || leaveComment(*t, t->entries[index].text, asked).isEmpty())
+            return;
+        t->entries[index].left = true;
+        changed(id);
+    });
+}
+
+void AskPanel::addNoteDraft(const Thread& t)
+{
+    auto* note = new QFrame(m_scroll->widget());
+    note->setObjectName(QStringLiteral("askNote"));
+    auto* layout = new QVBoxLayout(note);
+    layout->setContentsMargins(12, 10, 12, 12);
+    layout->setSpacing(8);
+    layout->addWidget(label(t.page < 0 ? tr("For the paper's summary") : tr("Comment on the passage"),
+                            QStringLiteral("askTitle"), note));
+    layout->addWidget(label(tr("Marked as written by AI. Edit it as you like first."), QStringLiteral("threadMeta"), note));
+    auto* edit = new QPlainTextEdit(t.note, note);
+    edit->setObjectName(QStringLiteral("threadEditor"));
+    edit->setMinimumHeight(170);
+    layout->addWidget(edit);
+    auto* row = new QHBoxLayout;
+    auto* discard = button(tr("Discard"), QStringLiteral("threadAction"), note);
+    auto* leave = button(t.page < 0 ? tr("Add to the summary") : tr("Leave comment"), QStringLiteral("askCta"), note);
+    row->addWidget(discard);
+    row->addStretch();
+    row->addWidget(leave);
+    layout->addLayout(row);
+    m_content->addWidget(note);
+
+    const QString id = t.id;
+    connect(edit, &QPlainTextEdit::textChanged, this, [this, id, edit] {
+        if (Thread* t = thread(id))
+            t->note = edit->toPlainText();
+    });
+    connect(discard, &QPushButton::clicked, this, [this, id] {
+        if (Thread* t = thread(id)) {
+            t->hasNote = false;
+            t->note.clear();
+            changed(id);
+        }
+    });
+    connect(leave, &QPushButton::clicked, this, [this, id, edit] {
+        Thread* t = thread(id);
+        const QString body = edit->toPlainText().trimmed();
+        if (!t || body.isEmpty() || leaveComment(*t, body, {}).isEmpty())
+            return;
+        t->hasNote = false;
+        t->note.clear();
+        changed(id);
+    });
+    QTimer::singleShot(0, edit, [edit] { edit->setFocus(); });
 }
 
 void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF>& shapes)
 {
     m_pane->showSurface(this);
-    if (selection.trimmed().isEmpty() || AiClient::needsSignIn() || m_busy)
+    if (selection.trimmed().isEmpty() || AiClient::needsSignIn())
         return;
     QString context;
     if (QPdfDocument* doc = m_pane->document(); doc && page >= 0 && page < doc->pageCount())
         context = doc->getAllText(page).text().left(20'000);
+    const QString id = newThread(page, shapes, selection);
+    open(id);
     const QString passage = selection.left(5000);
-    const QString shown = tr("Explain “%1”").arg(clip(passage, 160));
-    const QString question = QStringLiteral("Explain this passage: “%1”").arg(passage);
-    send(shown, question, {page, shapes, passage, {}}, [chat = m_chat, passage, context](auto done, auto failed) {
-        AiClient::instance()->explain(chat, passage, context, done, failed);
-    });
+    send(id, tr("Explain this passage"), QStringLiteral("Explain this passage: “%1”").arg(passage), {},
+         [id, passage, context](auto done, auto failed) {
+             AiClient::instance()->explain(id, passage, context, done, failed);
+         });
 }
 
 void AskPanel::askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes)
@@ -292,103 +635,88 @@ void AskPanel::askAbout(const QString& selection, int page, const QList<QPolygon
     m_pane->showSurface(this);
     if (selection.trimmed().isEmpty())
         return;
-    m_focus = {page, shapes, selection.left(5000), {}};
-    m_focusStart = m_turns.size();
-    m_focusQuote->setText(tr("About “%1”").arg(clip(selection, 140)));
-    m_focusChip->show();
-    m_input->setPlaceholderText(tr("Ask about this passage…"));
+    open(newThread(page, shapes, selection));
     m_input->setFocus();
-}
-
-void AskPanel::clearFocus()
-{
-    m_focus = {};
-    m_focusChip->hide();
-    m_input->setPlaceholderText(tr("Ask about this paper…"));
 }
 
 void AskPanel::ask(const QString& question)
 {
-    if (question.isEmpty() || AiClient::needsSignIn() || m_busy)
+    Thread* t = thread(m_open);
+    if (!t || question.isEmpty() || AiClient::needsSignIn() || t->busy())
         return;
     m_input->clear();
-    QPointer<AskPanel> self(this);
-    const Anchor focus = m_focus;
-    if (!focus.quote.isEmpty()) {
+    t->draft.clear();
+    const QString id = t->id;
+    QList<AiClient::Turn> sent = turns(*t);
+    sent.append({QStringLiteral("user"), question});
+
+    if (t->page >= 0) {
         QString around;
-        if (QPdfDocument* doc = m_pane->document(); doc && focus.page >= 0 && focus.page < doc->pageCount())
-            around = doc->getAllText(focus.page).text().left(20'000);
-        QList<AiClient::Turn> turns = recentTurns(m_focusStart);
-        turns.append({QStringLiteral("user"), question});
-        Anchor anchor = focus;
-        anchor.asked = question;
-        send(QStringLiteral("“%1”\n%2").arg(clip(focus.quote, 90), question), question, anchor,
-             [chat = m_chat, turns, around, focus](auto done, auto failed) {
-                 AiClient::instance()->chat(chat, turns, around, focus.quote, done, failed);
-             });
+        if (QPdfDocument* doc = m_pane->document(); doc && t->page < doc->pageCount())
+            around = doc->getAllText(t->page).text().left(20'000);
+        send(id, question, question, question, [id, sent, around, quote = t->quote](auto done, auto failed) {
+            AiClient::instance()->chat(id, sent, around, quote, done, failed);
+        });
         return;
     }
-    send(question, question, {-1, {}, {}, question}, [self, question](auto done, auto failed) {
-        self->withPaperText([self, question, done, failed](const QString& text) {
-            if (!self)
-                return;
+    QPointer<AskPanel> self(this);
+    send(id, question, question, question, [self, id, sent](auto done, auto failed) {
+        self->withPaperText([id, sent, done, failed](const QString& text) {
             if (text.trimmed().isEmpty()) {
                 failed(tr("This PDF has no text to read. Select a passage on a page that has text instead."));
                 return;
             }
-            QList<AiClient::Turn> turns = self->recentTurns();
-            turns.append({QStringLiteral("user"), question});
-            AiClient::instance()->chat(self->m_chat, turns, text, {}, done, failed);
+            AiClient::instance()->chat(id, sent, text, {}, done, failed);
         });
     });
 }
 
-void AskPanel::send(const QString& shown, const QString& question, const Anchor& anchor,
+void AskPanel::send(const QString& id, const QString& shown, const QString& question, const QString& retry,
                     std::function<void(AiClient::Done, AiClient::Failed)> request)
 {
-    m_busy = true;
-    addQuestion(shown);
-    QLabel* pending = label(tr("Asking Gemini…"), QStringLiteral("threadMeta"), m_scroll->widget());
-    m_conversation->addWidget(pending);
-    refreshState();
+    Thread* t = thread(id);
+    if (!t)
+        return;
+    t->asking = shown;
+    t->error.clear();
+    changed(id);
     QPointer<AskPanel> self(this);
-    QPointer<QLabel> waiting(pending);
     request(
-        [self, waiting, shown, question, anchor](const QString& answer) {
-            if (!self)
+        [self, id, shown, question](const QString& answer) {
+            Thread* t = self ? self->thread(id) : nullptr;
+            if (!t)
                 return;
-            delete waiting.data();
-            self->m_busy = false;
-            self->m_turns.append({QStringLiteral("user"), question});
-            self->m_turns.append({QStringLiteral("model"), answer});
-            self->m_db->addAiLine(self->m_uuid, {QStringLiteral("chat"), QStringLiteral("user"), shown, {}});
-            self->m_db->addAiLine(self->m_uuid, {QStringLiteral("chat"), QStringLiteral("model"), answer, {}});
-            self->addAnswer(answer, anchor);
-            self->refreshState();
+            t->asking.clear();
+            t->entries.append({QStringLiteral("user"), question, shown});
+            t->entries.append({QStringLiteral("model"), answer, {}});
+            if (self->m_open != id || !self->m_pane->surfaceVisible(self))
+                self->m_pane->showToast(t->page < 0 ? tr("Gemini answered about the paper")
+                                                    : tr("Gemini answered about page %1").arg(t->page + 1));
+            self->changed(id);
         },
-        [self, waiting, question, anchor](const QString& message) {
-            if (!self)
+        [self, id, retry](const QString& message) {
+            Thread* t = self ? self->thread(id) : nullptr;
+            if (!t)
                 return;
-            self->m_busy = false;
-            if (waiting) {
-                waiting->setObjectName(QStringLiteral("askError"));
-                waiting->setText(message);
-                restyle(waiting);
+            t->asking.clear();
+            t->error = message;
+            if (t->draft.isEmpty() && !retry.isEmpty()) {
+                t->draft = retry;
+                if (self->m_open == id && self->m_input->toPlainText().isEmpty())
+                    self->m_input->setPlainText(retry);
             }
-            if (anchor.page < 0 && self->m_input->toPlainText().isEmpty())
-                self->m_input->setPlainText(question);
-            self->refreshState();
+            self->changed(id);
         });
 }
 
-QList<AiClient::Turn> AskPanel::recentTurns(qsizetype from) const
+QList<AiClient::Turn> AskPanel::turns(const Thread& thread) const
 {
-    qsizetype start = qMax<qsizetype>(from, m_turns.size() - kTurnsSent);
-    if (start < m_turns.size() && m_turns[start].role != QLatin1String("user"))
+    qsizetype start = qMax<qsizetype>(0, thread.entries.size() - kTurnsSent);
+    if (start < thread.entries.size() && thread.entries[start].role != QLatin1String("user"))
         ++start;
     QList<AiClient::Turn> turns;
-    for (qsizetype i = start; i < m_turns.size(); ++i)
-        turns.append({m_turns[i].role, m_turns[i].text.left(20'000)});
+    for (qsizetype i = start; i < thread.entries.size(); ++i)
+        turns.append({thread.entries[i].role, thread.entries[i].text.left(20'000)});
     return turns;
 }
 
@@ -413,175 +741,67 @@ void AskPanel::withPaperText(std::function<void(const QString&)> then)
         });
 }
 
-void AskPanel::addQuestion(const QString& text)
-{
-    auto* bubble = label(text, QStringLiteral("askQuestion"), m_scroll->widget());
-    bubble->setMinimumWidth(1);
-    bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_conversation->addWidget(bubble);
-    scrollToEnd();
-}
-
-void AskPanel::addAnswer(const QString& text, const Anchor& anchor)
-{
-    auto* bubble = new QFrame(m_scroll->widget());
-    bubble->setObjectName(QStringLiteral("askAnswer"));
-    auto* layout = new QVBoxLayout(bubble);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
-    auto* body = new WrapText(bubble);
-    body->setObjectName(QStringLiteral("askBody"));
-    body->setRichText(text, {}, false);
-    layout->addWidget(body);
-
-    auto* actions = new QHBoxLayout;
-    actions->setSpacing(2);
-    auto* copy = button(tr("Copy"), QStringLiteral("threadAction"), bubble);
-    auto* leave = button(tr("Leave as comment"), QStringLiteral("threadAction"), bubble);
-    leave->setToolTip(shared() ? tr("Post this one answer as a comment the group can read, marked as written by AI")
-                               : tr("Keep this one answer as a comment on the paper, marked as written by AI"));
-    actions->addWidget(copy);
-    actions->addWidget(leave);
-    actions->addStretch();
-    layout->addLayout(actions);
-    m_conversation->addWidget(bubble);
-
-    connect(copy, &QPushButton::clicked, this, [this, text] {
-        QApplication::clipboard()->setText(text);
-        m_pane->showToast(tr("Answer copied"));
-    });
-    connect(leave, &QPushButton::clicked, this, [this, leave, text, anchor] {
-        if (leaveComment(text, anchor)) {
-            leave->setText(tr("Left as a comment"));
-            leave->setEnabled(false);
-        }
-    });
-    scrollToEnd();
-}
-
 void AskPanel::writeNote()
 {
-    if (m_busy || m_turns.isEmpty())
+    Thread* t = thread(m_open);
+    if (!t || t->busy() || t->entries.isEmpty())
         return;
-    m_busy = true;
-    refreshState();
-    m_noteButton->setText(tr("Writing the note…"));
+    t->writingNote = true;
+    t->error.clear();
+    const QString id = t->id;
+    changed(id);
     QPointer<AskPanel> self(this);
     AiClient::instance()->note(
-        m_chat, recentTurns(), m_focus.quote,
-        [self](const QString& text) {
-            if (!self)
+        id, turns(*t), t->quote,
+        [self, id](const QString& text) {
+            Thread* t = self ? self->thread(id) : nullptr;
+            if (!t)
                 return;
-            self->m_busy = false;
-            self->showNoteDraft(text);
+            t->writingNote = false;
+            t->note = text;
+            t->hasNote = true;
+            self->changed(id);
         },
-        [self](const QString& message) {
-            if (!self)
+        [self, id](const QString& message) {
+            Thread* t = self ? self->thread(id) : nullptr;
+            if (!t)
                 return;
-            self->m_busy = false;
-            self->refreshState();
-            self->m_pane->showToast(message);
+            t->writingNote = false;
+            t->error = message;
+            self->changed(id);
         });
 }
 
-void AskPanel::showNoteDraft(const QString& text)
-{
-    dropNote();
-    m_note = new QFrame(m_scroll->widget());
-    m_note->setObjectName(QStringLiteral("askNote"));
-    auto* layout = new QVBoxLayout(m_note);
-    layout->setContentsMargins(12, 10, 12, 12);
-    layout->setSpacing(8);
-    layout->addWidget(label(shared() ? tr("Note for the group") : tr("Note on this paper"), QStringLiteral("askTitle"), m_note));
-    layout->addWidget(label(tr("Marked as written by AI. Edit it as you like before leaving it."),
-                            QStringLiteral("threadMeta"), m_note));
-    auto* edit = new QPlainTextEdit(text, m_note);
-    edit->setObjectName(QStringLiteral("threadEditor"));
-    edit->setMinimumHeight(170);
-    layout->addWidget(edit);
-    auto* row = new QHBoxLayout;
-    auto* discard = button(tr("Discard"), QStringLiteral("threadAction"), m_note);
-    auto* leave = button(shared() ? tr("Leave note for the group") : tr("Leave note"), QStringLiteral("askCta"), m_note);
-    row->addWidget(discard);
-    row->addStretch();
-    row->addWidget(leave);
-    layout->addLayout(row);
-    m_conversation->addWidget(m_note);
-
-    const Anchor anchor = m_focus;
-    connect(discard, &QPushButton::clicked, this, [this] {
-        dropNote();
-        refreshState();
-    });
-    connect(leave, &QPushButton::clicked, this, [this, edit, anchor] {
-        const QString body = edit->toPlainText().trimmed();
-        if (body.isEmpty() || !leaveComment(body, {anchor.page, anchor.shapes, anchor.quote, {}}))
-            return;
-        dropNote();
-        auto* done = label(shared() ? tr("Note left for the group. It is in Comments, marked as written by AI.")
-                                    : tr("Note left on the paper. It is in Comments, marked as written by AI."),
-                           QStringLiteral("askDone"), m_scroll->widget());
-        m_conversation->addWidget(done);
-        refreshState();
-        scrollToEnd();
-    });
-    refreshState();
-    scrollToEnd();
-    edit->setFocus();
-}
-
-void AskPanel::dropNote()
-{
-    if (!m_note)
-        return;
-    m_note->hide();
-    m_note->deleteLater();
-    m_note = nullptr;
-}
-
-bool AskPanel::leaveComment(const QString& text, const Anchor& anchor)
+QString AskPanel::leaveComment(const Thread& thread, const QString& text, const QString& asked)
 {
     Annotation note;
     note.fileUuid = m_uuid;
     note.ai = true;
-    note.body = (anchor.asked.isEmpty() ? text : tr("**Asked:** %1").arg(anchor.asked) + QStringLiteral("\n\n") + text)
-                    .left(19'000);
-    if (anchor.page >= 0 && !anchor.shapes.isEmpty()) {
+    note.body = (asked.isEmpty() ? text : tr("**Asked:** %1").arg(asked) + QStringLiteral("\n\n") + text).left(19'000);
+    if (thread.page >= 0 && !thread.shapes.isEmpty()) {
         note.kind = QStringLiteral("highlight");
-        note.page = anchor.page;
-        note.geometry = anchor.shapes;
-        note.quote = anchor.quote;
+        note.page = thread.page;
+        note.geometry = thread.shapes;
+        note.quote = thread.quote;
         note.color = m_pane->markColor().name();
     }
-    if (m_store->create(note).isEmpty())
-        return false;
-    m_pane->showToast(tr("Left as a comment. %1 takes it back.")
-                          .arg(QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText)));
-    return true;
+    const QString id = m_store->create(note);
+    if (id.isEmpty())
+        return {};
+    const QString undo = QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText);
+    if (note.isAnchored()) {
+        // Open it beside the passage, where the group will find it.
+        QTimer::singleShot(0, m_pane->view(), [view = m_pane->view(), id] { emit view->markActivated(id); });
+        m_pane->showToast(tr("Left as a comment on the passage. %1 takes it back.").arg(undo));
+    } else {
+        m_pane->showToast(tr("Added to the paper's summary. %1 takes it back.").arg(undo));
+    }
+    return id;
 }
 
 void AskPanel::scrollToEnd()
 {
     QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
-}
-
-void AskPanel::clearConversation()
-{
-    m_db->clearAiLines(m_uuid, QStringLiteral("chat"));
-    m_turns.clear();
-    AiClient::instance()->forget(m_chat);
-    m_chat = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_busy = false;
-    m_note = nullptr;
-    while (QLayoutItem* item = m_conversation->takeAt(0)) {
-        if (QWidget* widget = item->widget()) {
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
-    }
-    clearFocus();
-    refreshState();
 }
 
 bool AskPanel::eventFilter(QObject* watched, QEvent* event)
@@ -593,6 +813,12 @@ bool AskPanel::eventFilter(QObject* watched, QEvent* event)
             ask(m_input->toPlainText().trimmed());
             return true;
         }
+    }
+    if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)
+        && watched->property("thread").isValid() && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if (event->type() == QEvent::MouseButtonRelease)
+            open(watched->property("thread").toString());
+        return true;
     }
     return QWidget::eventFilter(watched, event);
 }

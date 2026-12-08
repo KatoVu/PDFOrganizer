@@ -41,6 +41,8 @@ protected:
 
 private:
     void closeTab(int index);
+    /// Asks before closing papers whose closing throws something away; true to go ahead.
+    bool confirmClose(const QList<ReaderPane*>& panes);
     void updateTitle();
     void applyFocusMode(bool on);
     void showToolTab(ReaderPane* owner, QWidget* page, const QString& name);

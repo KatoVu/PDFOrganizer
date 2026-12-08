@@ -12,8 +12,10 @@
 #include <QPdfLinkModel>
 #include <QPdfSearchModel>
 #include <QPdfSelection>
+#include <QSet>
 #include <QScrollBar>
 #include <QThreadPool>
+#include <QTime>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtConcurrent>
@@ -330,11 +332,30 @@ void PageView::showSearchResult(int index)
 
 void PageView::setMarks(const QList<PageMark>& marks)
 {
-    m_marks = marks;
+    m_marks = marks + m_extraMarks;
     if (!m_hoverMark.isEmpty()
         && std::none_of(m_marks.cbegin(), m_marks.cend(), [this](const PageMark& m) { return m.id == m_hoverMark; }))
         m_hoverMark.clear();
     viewport()->update();
+}
+
+void PageView::setExtraMarks(const QList<PageMark>& marks)
+{
+    QSet<QString> old;
+    for (const PageMark& mark : std::as_const(m_extraMarks))
+        old.insert(mark.id);
+    m_marks.removeIf([&old](const PageMark& mark) { return old.contains(mark.id); });
+    m_extraMarks = marks;
+    setMarks(m_marks);
+
+    const bool busy = std::any_of(marks.cbegin(), marks.cend(), [](const PageMark& m) { return m.busy; });
+    if (busy && !m_spinner) {
+        m_spinner = new QTimer(this);
+        m_spinner->setInterval(60);
+        connect(m_spinner, &QTimer::timeout, viewport(), qOverload<>(&QWidget::update));
+    }
+    if (m_spinner)
+        busy ? m_spinner->start() : m_spinner->stop();
 }
 
 void PageView::setFocusedMark(const QString& id)
@@ -646,6 +667,11 @@ void PageView::paintBubble(QPainter& painter, const QRectF& box, const PageMark&
     QColor fill = mark.color;
     fill.setAlpha(loud ? 255 : 170);
     painter.save();
+    if (mark.kind == QLatin1String("ai")) {
+        paintAiMarker(painter, box, mark, loud);
+        painter.restore();
+        return;
+    }
     if (loud) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(0, 0, 0, 60));
@@ -669,6 +695,41 @@ void PageView::paintBubble(QPainter& painter, const QRectF& box, const PageMark&
         painter.drawLine(QPointF(c.x() - 5.5, c.y() + 2.5), QPointF(c.x() + 2, c.y() + 2.5));
     }
     painter.restore();
+}
+
+void PageView::paintAiMarker(QPainter& painter, const QRectF& box, const PageMark& mark, bool loud) const
+{
+    const QRectF disc = QRectF(box.center() - QPointF(11, 11), QSizeF(22, 22));
+    painter.setRenderHint(QPainter::Antialiasing);
+    QColor fill = mark.color;
+    fill.setAlpha(loud ? 255 : 200);
+    painter.setPen(Qt::NoPen);
+    if (loud) {
+        painter.setBrush(QColor(0, 0, 0, 60));
+        painter.drawEllipse(disc.translated(0, 1.5));
+    }
+    painter.setBrush(fill);
+    painter.drawEllipse(disc);
+
+    // A four-pointed star, the same sign as the Ask AI button.
+    const QPointF c = disc.center();
+    const qreal r = 6.5;
+    const qreal w = 1.8;
+    QPainterPath star;
+    star.moveTo(c.x(), c.y() - r);
+    star.quadTo(c.x() + w * 0.4, c.y() - w * 0.4, c.x() + r, c.y());
+    star.quadTo(c.x() + w * 0.4, c.y() + w * 0.4, c.x(), c.y() + r);
+    star.quadTo(c.x() - w * 0.4, c.y() + w * 0.4, c.x() - r, c.y());
+    star.quadTo(c.x() - w * 0.4, c.y() - w * 0.4, c.x(), c.y() - r);
+    painter.setBrush(QColor(0x1e, 0x20, 0x24, loud ? 235 : 200));
+    painter.drawPath(star);
+
+    if (mark.busy) {
+        const int angle = int(QTime::currentTime().msecsSinceStartOfDay() / 3 % 360);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(mark.color.lighter(130), 2.2, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(disc.adjusted(-3.5, -3.5, 3.5, 3.5), -angle * 16, 110 * 16);
+    }
 }
 
 void PageView::paintMarks(QPainter& painter, int page, const QRectF& rect)
@@ -725,6 +786,28 @@ void PageView::paintMarks(QPainter& painter, int page, const QRectF& rect)
             }
         } else if (mark.kind == QLatin1String("note")) {
             paintBubble(painter, markBounds(mark, rect), mark, true);
+        } else if (mark.kind == QLatin1String("ai")) {
+            color.setAlpha(focused ? 170 : 130);
+            painter.save();
+            if (loud) {
+                painter.setCompositionMode(QPainter::CompositionMode_Multiply);
+                color.setAlpha(focused ? 110 : 70);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(color);
+            } else {
+                painter.setPen(QPen(color, 1.5, Qt::DotLine, Qt::FlatCap));
+            }
+            for (const QPolygonF& shape : mark.shapes) {
+                QPolygonF mapped;
+                for (const QPointF& f : shape)
+                    mapped << fromFraction(rect, f);
+                const QRectF b = mapped.boundingRect();
+                if (loud)
+                    painter.drawPolygon(mapped);
+                else
+                    painter.drawLine(QPointF(b.left(), b.bottom() + 0.5), QPointF(b.right(), b.bottom() + 0.5));
+            }
+            painter.restore();
         }
     }
 
