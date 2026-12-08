@@ -32,36 +32,51 @@
 - Tags are shared with the group and show up as filter chips in the sidebar.
   If two people add or remove the same tag at once, nothing conflicts.
 - PDFs open in the app's own reader: tabs per paper, outline and page
-  thumbnails, search, focus mode, and the last page and zoom remembered.
-- Highlight, underline, draw, or pin a note anywhere on a page. Comments become
-  threads with replies, resolve and reopen, and filters by person. The group
-  sees them, and only the author can edit or delete one. Your own marks are
-  filled; other people's stay as thin underlines until you open them.
+  thumbnails, search, smooth zoom that renders only the visible tiles, focus
+  mode and full screen. The page and zoom you were at are saved as you read.
+- It also works as a plain PDF reader. Run `PDFOrganizer paper.pdf`, drop a PDF
+  on the window, use Ctrl+O, or choose PDF Organizer as your PDF viewer (the
+  Linux desktop entry and the macOS app declare PDF). With nothing open it
+  shows a start page with your recent papers. A second launch hands its files
+  to the window that is already open.
+- Highlight, underline, draw, or pin a note anywhere on a page. Erase marks
+  with E or Delete, undo and redo with Ctrl+Z and Ctrl+Shift+Z, and right-click
+  any mark for its menu. Comments become threads with replies, resolve and
+  reopen, and filters by person. The group sees them, and only the author can
+  edit or delete one. Your own marks are filled; other people's stay as thin
+  underlines until you open them.
 - The reader shows who else in the group has the same paper open.
-- Explain (in the selection popover) and the Ask drawer answer questions about
-  the paper through the server's Gemini key. One summary is written for the
-  whole group; your questions stay on your machine.
-- The Paper drawer looks the paper up on OpenAlex (Semantic Scholar as
-  fallback) by the DOI or arXiv id it prints. Cite copies a passage with an
-  author-year citation, and File > Export References saves a group's papers
-  as BibTeX or RIS.
-- The Graph drawer plots what a paper cites and what cites it, marks the
-  papers your group already has, and lists the works your group keeps citing
-  but hasn't added.
-- Live search across file names, tags and the text of every paper. There is a
-  sortable list view and a grid view with page thumbnails.
+- Each tool has its own place and key: Comments (`]`) and Ask AI (`A`) open
+  as side panels, Paper details (`I`) as a card, and Citations (`G`) as a tab.
+  Press `?` for every shortcut.
+- Select a passage and choose Ask AI or Explain: only that passage and its page
+  go to the server's Gemini key, not the whole paper. Any answer or summary can
+  be left on the passage as a comment for the group, marked as written by AI;
+  the app asks first. Your own questions otherwise stay on your machine.
+- Paper details looks the paper up on OpenAlex (Semantic Scholar as fallback)
+  by the DOI or arXiv id it prints. Cite copies a passage with an author-year
+  citation, and File > Export References saves a group's papers as BibTeX or
+  RIS.
+- Citations plots what a paper cites and what cites it, marks the papers your
+  group already has, and lists the works your group keeps citing but hasn't
+  added.
+- The library has three panes, like a reference manager. The sidebar holds All
+  papers, Recently opened and Unread, your folders and your tags. The list sorts
+  by any column and lets you pick its columns, and there is a grid of page
+  covers. The details pane shows the selected paper, then its group and notes.
+- Live search across file names, tags and the text of every paper.
 - Uploads run in the background with a progress bar. Tags and notes written
   while offline are queued and sent with the next sync.
 - Each file has a status dot: green if the group has it, amber if it only
   exists locally, blue while it is uploading.
 - Changes from other members arrive over a websocket, so tag and note updates
   show up without a refresh.
-- Dark theme, saved window layout, and a list of recently opened files.
+- Dark theme and a saved window layout.
 
 All local features (folders, tags, reading, marks, thumbnails, search) work
 without an account. You only need to sign in to share; marks made while signed
-out are shared when their folder joins a group. AI help, paper details and the
-graph need a group, because they go through the server.
+out are shared when their folder joins a group. AI help needs an account;
+paper details and citations need a group, because they go through the server.
 
 ## Installation
 
@@ -148,21 +163,29 @@ Lookups send only DOIs, arXiv ids and titles to OpenAlex and Semantic Scholar.
 | Shortcut | Action |
 |---|---|
 | `Ctrl+O` | Add folder |
+| `Ctrl+Shift+O` | Join a shared folder with a code |
+| `Ctrl+Shift+P` | Open any PDF in the reader |
+| `Ctrl+F` | Search the library |
 | `Ctrl+1` / `Ctrl+2` | List view / grid view |
+| `F9` / `Ctrl+I` | Show or hide the sidebar / details |
 | `Enter` or double-click | Open the selected PDF |
 | `Ctrl+Q` | Quit |
 
-In the reader:
+In the reader (`?` or `F1` shows them all):
 
 | Shortcut | Action |
 |---|---|
-| `V` `H` `U` `N` `P` | Select, highlight, underline, note, pen |
+| `V` `H` `U` `N` `P` `E` | Select, highlight, underline, note, pen, eraser |
 | `C` | Comment on the selected text |
-| `J` / `K` | Next / previous thread |
+| `J` / `K` | Next / previous comment |
+| `Delete` | Delete the selected mark |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `/` or `Ctrl+F` | Search the paper |
-| `[` / `]` | Outline drawer / Threads, Ask, Paper and Graph drawer |
-| `F` | Focus mode |
+| `[` | Contents and pages |
+| `]` `A` `I` `G` | Comments, Ask AI, Paper details, Citations |
+| `F` / `F11` | Focus mode / full screen |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / fit width |
+| `Ctrl+O` | Open another PDF |
 
 ## Architecture
 
@@ -257,7 +280,7 @@ The client follows MVC with separate controllers:
 ```
 MainWindow          assembles everything; wires signals & slots
    │
-   ├── views/       FolderPanel · ListView · GridView · RecentView · dialogs
+   ├── views/       FolderPanel · ListView · GridView · dialogs
    │                  ReaderWindow · ReaderPane · PageView, and the drawers:
    │                  ThreadPanel · AskPanel · PaperPanel · GraphPanel
    │                  emit signals upward, never touch the database
