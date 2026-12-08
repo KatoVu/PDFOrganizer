@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PDFOrganizer
+GenericName=PDF Reader
+Comment=Read, annotate and organize PDFs with your research group
+Exec=PDFOrganizer %F
+Icon=PDFOrganizer
+MimeType=application/pdf;
+Categories=Office;Viewer;
+Keywords=pdf;reader;papers;annotate;research;
+Terminal=false

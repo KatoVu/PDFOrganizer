@@ -334,6 +334,18 @@ void MainWindow::initMenuBar() {
   // ── File ──────────────────────────────────────────────────────────────────
   QMenu *fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
 
+  QAction *openPdfAct = fileMenu->addAction(QStringLiteral("&Open PDF…"));
+  openPdfAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+  openPdfAct->setToolTip(QStringLiteral("Read any PDF, in your library or not"));
+  connect(openPdfAct, &QAction::triggered, this, [this] {
+    ensureReader();
+    m_reader->chooseFiles();
+    if (!m_reader->panes().isEmpty()) {
+      m_reader->show();
+      m_reader->raise();
+      m_reader->activateWindow();
+    }
+  });
   QAction *addFolderAct = fileMenu->addAction(QStringLiteral("Add &Folder…"));
   addFolderAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+O")));
   connect(addFolderAct, &QAction::triggered, this,
@@ -1048,33 +1060,70 @@ void MainWindow::onRemoveFolderRequested(const QString &path) {
   refreshAllSyncCounts(true);
 }
 
+void MainWindow::ensureReader() {
+  if (m_reader)
+    return;
+  m_reader = new ReaderWindow(m_db);
+  connect(m_reader, &ReaderWindow::paneOpened, this, [this](ReaderPane *pane) {
+    m_pdfCtrl->recordOpened(pane->filePath());
+    const QString uuid = m_db->ensureFileUuid(pane->filePath());
+    if (uuid.isEmpty())
+      return;
+    new AnnotationLayer(pane, m_store, m_api, uuid);
+    new AskPanel(pane, m_store, m_api, m_db, uuid);
+    new PaperPanel(pane, m_store, m_api, m_db, uuid);
+    new GraphPanel(pane, m_store, m_api, m_db, uuid);
+  });
+  connect(m_reader, &ReaderWindow::currentPaneChanged, this,
+          [this](ReaderPane *pane) {
+            const AnnotationStore::Target target =
+                pane ? m_store->targetFor(m_db->fileUuid(pane->filePath()))
+                     : AnnotationStore::Target{};
+            m_api->setViewing(target.groupId, target.remoteFileId);
+          });
+  connect(m_reader, &ReaderWindow::libraryRequested, this,
+          &MainWindow::showLibrary);
+  connect(m_reader, &ReaderWindow::lastTabClosed, this, [this] {
+    // Opened from the library, the reader goes away with its last paper;
+    // used on its own, it stays open on its start page.
+    if (isVisible())
+      m_reader->close();
+    else
+      m_reader->showStart();
+  });
+}
+
+void MainWindow::openInReader(const QStringList &paths, bool readerOnly) {
+  m_readerOnly = readerOnly && !isVisible();
+  ensureReader();
+  for (const QString &path : paths)
+    m_reader->open(path);
+  if (m_reader->panes().isEmpty())
+    m_reader->showStart();
+  m_reader->show();
+  m_reader->raise();
+  m_reader->activateWindow();
+}
+
+void MainWindow::showLibrary() {
+  const bool first = m_readerOnly;
+  m_readerOnly = false;
+  show();
+  raise();
+  activateWindow();
+  if (first && !m_api->isAuthenticated() &&
+      m_db->getSetting(QStringLiteral("refreshToken")).toString().isEmpty())
+    QTimer::singleShot(0, this, &MainWindow::promptSignIn);
+}
+
 void MainWindow::onFileActivated(const QString &filePath) {
-  if (!m_reader) {
-    m_reader = new ReaderWindow(m_db);
-    connect(m_reader, &ReaderWindow::paneOpened, this, [this](ReaderPane *pane) {
-      const QString uuid = m_db->ensureFileUuid(pane->filePath());
-      if (uuid.isEmpty())
-        return;
-      new AnnotationLayer(pane, m_store, m_api, uuid);
-      new AskPanel(pane, m_store, m_api, m_db, uuid);
-      new PaperPanel(pane, m_store, m_api, m_db, uuid);
-      new GraphPanel(pane, m_store, m_api, m_db, uuid);
-    });
-    connect(m_reader, &ReaderWindow::currentPaneChanged, this,
-            [this](ReaderPane *pane) {
-              const AnnotationStore::Target target =
-                  pane ? m_store->targetFor(m_db->fileUuid(pane->filePath()))
-                       : AnnotationStore::Target{};
-              m_api->setViewing(target.groupId, target.remoteFileId);
-            });
-  }
+  ensureReader();
   ReaderPane *pane = m_reader->open(filePath);
   if (m_proxy->matchedOnlyByText(filePath))
     pane->search(m_proxy->searchText());
   m_reader->show();
   m_reader->raise();
   m_reader->activateWindow();
-  m_pdfCtrl->recordOpened(filePath);
 }
 
 void MainWindow::onFileSelected(const QString &filePath) {
@@ -1645,6 +1694,12 @@ void MainWindow::attemptSessionRestore() {
 void MainWindow::promptSignIn() {
   if (m_signingIn)
     return;
+  if (m_readerOnly) {
+    // Someone opening a PDF to read it is not asked to sign in first.
+    setCollaborationEnabled(false);
+    m_userLabel->setText(QStringLiteral("Not signed in"));
+    return;
+  }
   m_signingIn = true;
 
   LoginDialog dlg(m_api, this);

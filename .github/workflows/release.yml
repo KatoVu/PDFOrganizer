@@ -116,16 +116,8 @@ jobs:
           set -euo pipefail
           mkdir -p pkg
 
-          cat > pkg/PDFOrganizer.desktop <<'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=PDFOrganizer
-          Comment=Organize, tag and search your PDF library
-          Exec=PDFOrganizer
-          Icon=PDFOrganizer
-          Categories=Office;Utility;
-          Terminal=false
-          EOF
+          # Registers PDFOrganizer as a PDF viewer (MimeType=application/pdf) once the AppImage is integrated.
+          cp resources/linux/PDFOrganizer.desktop pkg/PDFOrganizer.desktop
 
           # linuxdeploy insists on an icon; use the real app icon.
           cp assets/icon.png pkg/PDFOrganizer.png

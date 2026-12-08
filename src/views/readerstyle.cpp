@@ -414,6 +414,37 @@ QString styleSheet()
         QLabel#paperTitle { color: #e0e3e8; font-size: 12pt; font-weight: 600; background: transparent; }
         QLabel#paperLinks { color: #8a8d95; background: transparent; }
         QGraphicsView#graphView { background: #1b1d21; border-radius: 6px; }
+        QWidget#readerStart, QWidget#readerStartColumn { background: #1b1d21; }
+        QWidget#readerStart QLabel { background: transparent; }
+        QLabel#readerStartTitle { color: #e0e3e8; font-size: 17pt; font-weight: 600; }
+        QLabel#readerStartText { color: #8a8d95; }
+        QLabel#readerStartHeading { color: #8a8d95; font-size: 8pt; font-weight: 600; padding-left: 10px; }
+        QPushButton#readerStartOpen {
+            background: #4d8eff;
+            color: #ffffff;
+            border: none;
+            border-radius: 7px;
+            padding: 8px 16px;
+            font-weight: 600;
+        }
+        QPushButton#readerStartOpen:hover { background: #659dff; }
+        QPushButton#readerStartLibrary {
+            background: transparent;
+            color: #c4c7cc;
+            border: 1px solid #3a3d42;
+            border-radius: 7px;
+            padding: 8px 14px;
+        }
+        QPushButton#readerStartLibrary:hover { border-color: #5a5d65; color: #e0e3e8; }
+        QPushButton#readerStartItem {
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            text-align: left;
+        }
+        QPushButton#readerStartItem:hover { background: #26282d; }
+        QLabel#readerStartItemName { color: #e0e3e8; }
+        QLabel#readerStartItemFolder { color: #6f727a; font-size: 8pt; }
         QFrame#readerSide { background: #1e2024; border-left: 1px solid #2d3035; }
         QWidget#readerSideHeader { background: #1e2024; border-bottom: 1px solid #2d3035; }
         QLabel#readerSideTitle { color: #e0e3e8; font-weight: 600; background: transparent; }
