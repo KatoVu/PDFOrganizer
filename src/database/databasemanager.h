@@ -99,6 +99,21 @@ public:
     bool            setPendingTags(int fileId, bool pending);
     QList<int>      getFilesWithPendingTags() const;
 
+    // ── Library text ──────────────────────────────────────────────────────────
+    /// Whether this SQLite has FTS5; without it text search scans with LIKE.
+    bool              hasFullTextIndex() const { return m_fullText; }
+    /// The content hash a file's text was indexed under, and the size/mtime
+    /// stamp it was hashed at.
+    QPair<QString, QString> textHash(const QString& path) const;
+    bool              setTextHash(const QString& path, const QString& hash, const QString& stamp);
+    bool              isTextIndexed(const QString& hash) const;
+    /// Replace the text kept for @p hash, one entry per page.
+    bool              storePageText(const QString& hash, const QStringList& pages);
+    /// Files with a page holding every word of @p query (as word prefixes).
+    QStringList       pathsMatchingText(const QString& query, int limit = 1000) const;
+    /// Drop text no file points at any more.
+    void              pruneText();
+
     // ── Annotations ───────────────────────────────────────────────────────────
     /// Local file ids with notes or marks still waiting to reach the server.
     QList<int>        getFilesWithPendingNotes() const;
@@ -246,5 +261,6 @@ private:
     int tagId      (const QString& name) const;
 
     QSqlDatabase m_db;
+    bool         m_fullText = false;
     QString      m_connectionName;
 };

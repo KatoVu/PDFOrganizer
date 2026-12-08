@@ -1,4 +1,5 @@
 #pragma once
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QStringList>
 
@@ -23,6 +24,10 @@ public:
     void setSearchText  (const QString& text);
     void setActiveTags  (const QStringList& tags);
     void setFolderFilter(const QString& folderPath);  ///< "" = show all folders
+    /// Paths whose page text matched the current search, shown alongside
+    /// name and tag matches.
+    void setTextMatches (const QSet<QString>& paths);
+    [[nodiscard]] bool matchedOnlyByText(const QString& path) const;
     void clearFilters   ();
 
     [[nodiscard]] QString     searchText()   const { return m_searchText; }
@@ -36,4 +41,5 @@ private:
     QString     m_searchText;
     QStringList m_activeTags;
     QString     m_folderFilter;
+    QSet<QString> m_textMatches;
 };

@@ -39,6 +39,7 @@ class GridView;
 class RecentView;
 class ReaderWindow;
 class AnnotationStore;
+class TextIndexer;
 struct Annotation;
 class TagManagerDialog;
 
@@ -168,6 +169,8 @@ private slots:
 
     // ── Search ────────────────────────────────────────────────────────────────
     void onSearchTextChanged(const QString& text);
+    /// Look the search up in the library's page text.
+    void runTextSearch();
 
     // ── Misc ──────────────────────────────────────────────────────────────────
     void openTagManager();
@@ -541,6 +544,8 @@ private:
     FolderModel*     m_folderModel   = nullptr;
     FolderTreeModel* m_folderTreeModel = nullptr;
     SearchFilterProxy* m_proxy       = nullptr;
+    TextIndexer*       m_textIndexer = nullptr;
+    QTimer*            m_textSearchDelay = nullptr;
 
     // ── Infrastructure ────────────────────────────────────────────────────────
     DatabaseManager* m_db          = nullptr;
