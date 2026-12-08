@@ -23,6 +23,25 @@ void SearchFilterProxy::setActiveTags(const QStringList& tags)
     invalidateFilter();
 }
 
+void SearchFilterProxy::setCollection(Collection collection)
+{
+    m_collection = collection;
+    invalidateFilter();
+}
+
+bool SearchFilterProxy::inCollection(Collection collection, const QDateTime& lastOpened)
+{
+    switch (collection) {
+    case Collection::Recent:
+        return lastOpened.isValid() && lastOpened.daysTo(QDateTime::currentDateTime()) <= 30;
+    case Collection::Unread:
+        return !lastOpened.isValid();
+    case Collection::All:
+        break;
+    }
+    return true;
+}
+
 void SearchFilterProxy::setFolderFilter(const QString& folderPath)
 {
     m_folderFilter = folderPath;
@@ -49,6 +68,7 @@ void SearchFilterProxy::clearFilters()
     m_textMatches.clear();
     m_activeTags.clear();
     m_folderFilter.clear();
+    m_collection = Collection::All;
     invalidateFilter();
 }
 
@@ -56,6 +76,9 @@ bool SearchFilterProxy::filterAcceptsRow(int sourceRow,
                                           const QModelIndex& sourceParent) const
 {
     const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+
+    if (!inCollection(m_collection, idx.data(PdfModel::LastOpenedRole).toDateTime()))
+        return false;
 
     // ── Folder filter ─────────────────────────────────────────────────────────
     if (!m_folderFilter.isEmpty()) {

@@ -1,11 +1,27 @@
 #include "listdelegate.h"
 #include "models/pdfmodel.h"
 #include "delegates/syncbadge.h"
+#include <QFontMetrics>
 #include <QPainter>
 #include <QPainterPath>
-#include <QFontMetrics>
-#include <QApplication>
-#include <QDateTime>
+
+namespace {
+
+constexpr int kPad = 10;
+const QColor kText(0xe0, 0xe3, 0xe8);
+const QColor kMuted(0xa4, 0xa7, 0xae);
+const QColor kSelected(0x2b, 0x40, 0x60);
+const QColor kRule(0x27, 0x29, 0x2e);
+
+QFont sized(const QFont& base, qreal points, QFont::Weight weight = QFont::Normal)
+{
+    QFont f = base;
+    f.setPointSizeF(points);
+    f.setWeight(weight);
+    return f;
+}
+
+}
 
 ListDelegate::ListDelegate(QObject* parent)
     : QStyledItemDelegate(parent)
@@ -16,184 +32,103 @@ QSize ListDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) co
     return {-1, kRowHeight};
 }
 
-void ListDelegate::paint(QPainter* painter,
-                          const QStyleOptionViewItem& option,
-                          const QModelIndex& index) const
+QColor ListDelegate::tagColor(const QString& tag)
 {
-    // Only draw the complex layout with icon for the filename column
-    if (index.column() != PdfModel::ColFileName) {
-        // For other columns, use default delegate painting
-        QStyledItemDelegate::paint(painter, option, index);
-        return;
-    }
+    return QColor::fromHsl(static_cast<int>(qHash(tag.toLower()) % 360), 150, 150);
+}
 
+void ListDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
+                         const QModelIndex& index) const
+{
+    const bool selected = option.state & QStyle::State_Selected;
     painter->save();
-    painter->setRenderHint(QPainter::Antialiasing);
-    painter->setRenderHint(QPainter::SmoothPixmapTransform);
+    painter->fillRect(option.rect, selected ? kSelected : QColor(0x1e, 0x20, 0x24));
+    painter->setPen(kRule);
+    painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
 
-    const QRect  rect     = option.rect;
-    const bool   selected = option.state & QStyle::State_Selected;
-    const bool   hovered  = option.state & QStyle::State_MouseOver;
-
-    const QString     name     = index.data(PdfModel::FileNameRole).toString();
-    const QString     folder   = index.data(PdfModel::FolderPathRole).toString();
-    const QStringList tags     = index.data(PdfModel::TagsRole).toStringList();
-    const QDateTime   opened   = index.data(PdfModel::LastOpenedRole).toDateTime();
-    const QPixmap     thumb    = qvariant_cast<QPixmap>(index.data(PdfModel::ThumbnailRole));
-    const bool        removing = index.data(PdfModel::PendingRemovalRole).toBool();
-    const auto        syncState = static_cast<PdfModel::SyncState>(
-                                      index.data(PdfModel::SyncStateRole).toInt());
-    const bool        pendingMeta = index.data(PdfModel::PendingMetaRole).toBool();
-
-    // A removal is a round trip that can fail, so the row is faded rather than
-    // taken away — the user sees it is on its way out and can carry on.
-    if (removing)
+    // A removal can still fail, so the row fades rather than leaving.
+    if (index.data(PdfModel::PendingRemovalRole).toBool())
         painter->setOpacity(0.45);
 
-    const QString dateStr = opened.isValid()
-        ? opened.toString(QStringLiteral("dd MMM yyyy"))
-        : QStringLiteral("Never");
-
-    // ── Background ────────────────────────────────────────────────────────────
-    drawBackground(painter, rect, selected, hovered);
-
-    // Separator line at the bottom
-    painter->setPen(QPen(QColor(0x30, 0x33, 0x38), 1));
-    painter->drawLine(rect.left() + kIconSize + kPadding * 2, rect.bottom(),
-                      rect.right(), rect.bottom());
-
-    // ── Icon ──────────────────────────────────────────────────────────────────
-    const QRect iconRect(rect.left() + kPadding,
-                         rect.top() + (rect.height() - kIconSize) / 2,
-                         kIconSize, kIconSize);
-    drawIcon(painter, iconRect, thumb);
-    SyncBadge::paint(painter, iconRect, syncState, pendingMeta);
-
-    // ── Text area ─────────────────────────────────────────────────────────────
-    const int textLeft = iconRect.right() + kPadding;
-    // Reserve ~140px for date on the right
-    const int dateWidth   = 110;
-    const int textRight   = rect.right() - dateWidth - kPadding;
-
-    const QRect primaryRect(textLeft, rect.top() + 7,
-                            textRight - textLeft - 4, 18);
-    drawPrimaryText(painter, primaryRect, name, removing);
-
-    // Tag pills on the second line
-    const int pillY = primaryRect.bottom() + 4;
-    drawTagPills(painter, textLeft, pillY, tags,
-                 textRight - textLeft - 4);
-
-    // ── Date + folder (right-aligned) ─────────────────────────────────────────
-    const QRect rightRect(textRight, rect.top() + 5, dateWidth, rect.height() - 10);
-    drawSecondaryText(painter, rightRect, folder,
-                      removing ? QStringLiteral("Removing…") : dateStr);
-
+    if (index.column() == PdfModel::ColFileName) {
+        paintName(painter, option, index, selected);
+    } else {
+        const QFont font = sized(option.font, 8.5);
+        painter->setFont(font);
+        painter->setPen(selected ? kText : kMuted);
+        const QRect text = option.rect.adjusted(kPad, 0, -kPad, 0);
+        const Qt::Alignment align = Qt::AlignVCenter
+            | (index.column() == PdfModel::ColSize ? Qt::AlignRight : Qt::AlignLeft);
+        painter->drawText(text, align,
+                          QFontMetrics(font).elidedText(index.data().toString(), Qt::ElideMiddle, text.width()));
+    }
     painter->restore();
 }
 
-// ── Private helpers ───────────────────────────────────────────────────────────
-
-void ListDelegate::drawBackground(QPainter* p, const QRect& rect,
-                                   bool selected, bool hovered) const
+void ListDelegate::paintName(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, bool selected) const
 {
-    QColor bg = selected ? QColor(0x2b, 0x40, 0x60)
-              : hovered   ? QColor(0x2a, 0x2c, 0x31)
-                          : QColor(0x1e, 0x20, 0x24);
-    p->fillRect(rect, bg);
-}
+    const QRect rect = option.rect;
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setRenderHint(QPainter::SmoothPixmapTransform);
 
-void ListDelegate::drawIcon(QPainter* p, const QRect& iconRect,
-                              const QPixmap& thumb) const
-{
-    // Rounded clip
+    const QRect page(rect.left() + kPad, rect.top() + (rect.height() - 32) / 2, 24, 32);
     QPainterPath clip;
-    clip.addRoundedRect(iconRect, 5, 5);
+    clip.addRoundedRect(page, 3, 3);
+    p->save();
     p->setClipPath(clip);
-
+    const QPixmap thumb = qvariant_cast<QPixmap>(index.data(PdfModel::ThumbnailRole));
     if (!thumb.isNull()) {
-        const QPixmap scaled = thumb.scaled(iconRect.size(),
-                                            Qt::KeepAspectRatioByExpanding,
-                                            Qt::SmoothTransformation);
-        const QPoint off((iconRect.width() - scaled.width()) / 2,
-                         (iconRect.height() - scaled.height()) / 2);
-        p->drawPixmap(iconRect.topLeft() + off, scaled);
+        const QPixmap scaled = thumb.scaled(page.size() * p->device()->devicePixelRatioF(),
+                                            Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        p->drawPixmap(page, scaled, QRect(QPoint(0, 0), scaled.size()));
     } else {
-        p->fillRect(iconRect, QColor(0x2d, 0x30, 0x35));
-        QFont f; f.setBold(true); f.setPointSize(9);
-        p->setFont(f);
-        p->setPen(QColor(0xf0, 0x3a, 0x3a));
-        p->drawText(iconRect, Qt::AlignCenter, QStringLiteral("PDF"));
+        p->fillRect(page, QColor(0x2d, 0x30, 0x35));
+        p->setPen(QColor(0x3e, 0x41, 0x47));
+        for (int line = 0; line < 4; ++line)
+            p->drawLine(page.left() + 5, page.top() + 8 + line * 5, page.right() - 5 - (line == 3 ? 6 : 0),
+                        page.top() + 8 + line * 5);
     }
-    p->setClipping(false);
-}
+    p->restore();
+    SyncBadge::paint(p, page, static_cast<PdfModel::SyncState>(index.data(PdfModel::SyncStateRole).toInt()),
+                     index.data(PdfModel::PendingMetaRole).toBool());
 
-void ListDelegate::drawPrimaryText(QPainter* p, const QRect& r,
-                                    const QString& name, bool struckThrough) const
-{
-    QFont f = QApplication::font();
-    f.setBold(true);
-    f.setPointSize(9);
-    f.setStrikeOut(struckThrough);
-    p->setFont(f);
-    p->setPen(QColor(0xe0, 0xe3, 0xe8));
+    const int left = page.right() + kPad;
+    const int width = rect.right() - kPad - left;
+    const QStringList tags = index.data(PdfModel::TagsRole).toStringList();
 
-    const QFontMetrics fm(f);
-    p->drawText(r, Qt::AlignLeft | Qt::AlignVCenter,
-                fm.elidedText(name, Qt::ElideRight, r.width()));
-}
+    QFont nameFont = sized(option.font, 9, QFont::Medium);
+    nameFont.setStrikeOut(index.data(PdfModel::PendingRemovalRole).toBool());
+    const QFontMetrics nameMetrics(nameFont);
+    const int nameTop = tags.isEmpty() ? rect.top() + (rect.height() - nameMetrics.height()) / 2 : rect.top() + 5;
+    p->setFont(nameFont);
+    p->setPen(kText);
+    p->drawText(QRect(left, nameTop, width, nameMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                nameMetrics.elidedText(index.data(PdfModel::FileNameRole).toString(), Qt::ElideMiddle, width));
+    if (tags.isEmpty())
+        return;
 
-void ListDelegate::drawSecondaryText(QPainter* p, const QRect& r,
-                                      const QString& folder,
-                                      const QString& date) const
-{
-    QFont f = QApplication::font();
-    f.setPointSize(7);
-    p->setFont(f);
-    p->setPen(QColor(0x7a, 0x7d, 0x85));
-
-    const QFontMetrics fm(f);
-    // Date on top
-    p->drawText(r.adjusted(0, 0, 0, -r.height() / 2),
-                Qt::AlignRight | Qt::AlignVCenter, date);
-    // Folder on bottom
-    p->drawText(r.adjusted(0, r.height() / 2, 0, 0),
-                Qt::AlignRight | Qt::AlignVCenter,
-                fm.elidedText(folder.section(QLatin1Char('/'), -1), Qt::ElideLeft,
-                              r.width()));
-}
-
-void ListDelegate::drawTagPills(QPainter* p, int startX, int y,
-                                 const QStringList& tags, int maxWidth) const
-{
-    if (tags.isEmpty()) return;
-
-    QFont f = QApplication::font();
-    f.setPointSize(7);
-    p->setFont(f);
-    const QFontMetrics fm(f);
-
-    int x = startX;
+    const QFont tagFont = sized(option.font, 8);
+    const QFontMetrics tagMetrics(tagFont);
+    p->setFont(tagFont);
+    int x = left;
+    const int y = nameTop + nameMetrics.height() + 2;
+    const int h = tagMetrics.height() + 2;
     for (const QString& tag : tags) {
-        const int textW = fm.horizontalAdvance(tag);
-        const int pillW = textW + 8;
-        if (x + pillW > startX + maxWidth) break;
-
-        const QRect pill(x, y, pillW, kTagPillH);
-        QPainterPath path;
-        path.addRoundedRect(pill, kTagPillH / 2, kTagPillH / 2);
-
-        const QColor bg = pillColor(tag);
-        p->fillPath(path, bg);
-        p->setPen(bg.lighter(180));
-        p->drawText(pill, Qt::AlignCenter, tag);
-
-        x += pillW + 3;
+        const int w = tagMetrics.horizontalAdvance(tag) + 20;
+        if (x + w > left + width) {
+            p->setPen(kMuted);
+            p->drawText(QRect(x, y, left + width - x, h), Qt::AlignLeft | Qt::AlignVCenter,
+                        QStringLiteral("+%1").arg(tags.size() - tags.indexOf(tag)));
+            break;
+        }
+        QPainterPath pill;
+        pill.addRoundedRect(QRectF(x, y, w, h), h / 2.0, h / 2.0);
+        p->fillPath(pill, selected ? QColor(0x35, 0x4c, 0x70) : QColor(0x2a, 0x2d, 0x33));
+        p->setPen(Qt::NoPen);
+        p->setBrush(tagColor(tag));
+        p->drawEllipse(QPointF(x + 8, y + h / 2.0), 2.5, 2.5);
+        p->setPen(QColor(0xc8, 0xcb, 0xd0));
+        p->drawText(QRect(x + 13, y, w - 15, h), Qt::AlignLeft | Qt::AlignVCenter, tag);
+        x += w + 4;
     }
-}
-
-QColor ListDelegate::pillColor(const QString& tag)
-{
-    const uint h = qHash(tag);
-    return QColor::fromHsl(static_cast<int>(h % 360), 130, 55);
 }

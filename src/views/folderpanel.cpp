@@ -2,6 +2,11 @@
 #include "models/foldermodel.h"
 #include "models/tagmodel.h"
 #include "utils/pdfopener.h"
+#include "delegates/listdelegate.h"
+#include "views/readerstyle.h"
+#include <QButtonGroup>
+#include <QPainter>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QTreeView>
@@ -37,46 +42,86 @@ FolderPanel::FolderPanel(FolderTreeModel* folderTreeModel,
     connect(m_tagModel, &QAbstractItemModel::rowsRemoved,  this, &FolderPanel::buildTagChips);
 }
 
+QWidget* FolderPanel::addLibraryRow(SearchFilterProxy::Collection collection, int icon, const QString& name)
+{
+    auto* row = new QPushButton;
+    row->setObjectName(QStringLiteral("libraryRow"));
+    row->setCheckable(true);
+    row->setCursor(Qt::PointingHandCursor);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(10, 0, 10, 0);
+    layout->setSpacing(8);
+    auto* glyph = new QLabel;
+    glyph->setPixmap(ReaderStyle::icon(static_cast<ReaderStyle::Icon>(icon)).pixmap(16, 16));
+    auto* label = new QLabel(name);
+    auto* count = new QLabel;
+    count->setObjectName(QStringLiteral("libraryCount"));
+    for (QLabel* part : {glyph, label, count})
+        part->setAttribute(Qt::WA_TransparentForMouseEvents);
+    layout->addWidget(glyph);
+    layout->addWidget(label, 1);
+    layout->addWidget(count);
+    m_counts[static_cast<int>(collection)] = count;
+    m_library->addButton(row, static_cast<int>(collection));
+    return row;
+}
+
 void FolderPanel::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
+    root->setContentsMargins(6, 8, 6, 6);
+    root->setSpacing(1);
+
+    // ── Library: the whole collection, and two reading states ────────────────
+    m_library = new QButtonGroup(this);
+    m_library->setExclusive(true);
+    root->addWidget(addLibraryRow(SearchFilterProxy::Collection::All,
+                                  static_cast<int>(ReaderStyle::Icon::Papers), QStringLiteral("All papers")));
+    root->addWidget(addLibraryRow(SearchFilterProxy::Collection::Recent,
+                                  static_cast<int>(ReaderStyle::Icon::Clock), QStringLiteral("Recently opened")));
+    root->addWidget(addLibraryRow(SearchFilterProxy::Collection::Unread,
+                                  static_cast<int>(ReaderStyle::Icon::Unread), QStringLiteral("Unread")));
+    m_library->button(0)->setChecked(true);
+    m_library->button(1)->setToolTip(QStringLiteral("Opened in the last 30 days"));
+    m_library->button(2)->setToolTip(QStringLiteral("Never opened on this computer"));
+    connect(m_library, &QButtonGroup::idClicked, this, [this](int id) {
+        m_folderTree->clearSelection();
+        m_folderTree->setCurrentIndex({});
+        emit collectionSelected(static_cast<SearchFilterProxy::Collection>(id));
+    });
 
     // ── Folders section ───────────────────────────────────────────────────────
     auto* folderHeader = new QWidget;
     folderHeader->setObjectName(QStringLiteral("sectionHeader"));
     auto* fhLayout = new QHBoxLayout(folderHeader);
-    fhLayout->setContentsMargins(12, 8, 8, 8);
+    fhLayout->setContentsMargins(10, 14, 2, 4);
 
     auto* folderLabel = new QLabel(QStringLiteral("FOLDERS"));
     folderLabel->setObjectName(QStringLiteral("sectionLabel"));
 
-    auto* addBtn = new QPushButton(QStringLiteral("+"));
-    addBtn->setObjectName(QStringLiteral("iconButton"));
-    addBtn->setFixedSize(22, 22);
-    addBtn->setToolTip(QStringLiteral("Add folder (or drag && drop)"));
-    connect(addBtn, &QPushButton::clicked, this, &FolderPanel::addFolderRequested);
+    auto* addBtn = new QToolButton;
+    addBtn->setObjectName(QStringLiteral("sidebarAdd"));
+    addBtn->setIcon(ReaderStyle::icon(ReaderStyle::Icon::Add));
+    addBtn->setIconSize(QSize(14, 14));
+    addBtn->setPopupMode(QToolButton::InstantPopup);
+    addBtn->setToolTip(QStringLiteral("Add papers"));
+    addBtn->setAccessibleName(QStringLiteral("Add papers"));
+    auto* addMenu = new QMenu(addBtn);
+    connect(addMenu->addAction(QStringLiteral("Add Folder…")), &QAction::triggered,
+            this, &FolderPanel::addFolderRequested);
+    connect(addMenu->addAction(QStringLiteral("Join with a Share Code…")), &QAction::triggered,
+            this, &FolderPanel::joinRequested);
+    addMenu->addSeparator();
+    connect(addMenu->addAction(QStringLiteral("Open a PDF…")), &QAction::triggered,
+            this, &FolderPanel::openPdfRequested);
+    addBtn->setMenu(addMenu);
 
     fhLayout->addWidget(folderLabel);
     fhLayout->addStretch();
     fhLayout->addWidget(addBtn);
 
-    // This thing is kinda annoying to look at so will remove it for now
-    // "All" entry at top of folder list
-    //auto* allItem = new QPushButton(QStringLiteral("  All PDFs"));
-    //allItem->setObjectName(QStringLiteral("allItem"));
-    //allItem->setFlat(true);
-    //allItem->setCheckable(true);
-    //allItem->setChecked(true);
-    //allItem->setStyleSheet(QStringLiteral(
-        //"QPushButton { text-align: left; padding: 6px 12px; color: #e0e3e8; }"
-        //"QPushButton:checked { background: #2b4060; border-radius: 4px; }"
-    //));
-    //connect(allItem, &QPushButton::clicked, this,
-            //[this]() { emit folderSelected(QString{}); });
-
     m_folderTree = new QTreeView;
+    m_folderTree->setObjectName(QStringLiteral("folderTree"));
     m_folderTree->setModel(m_folderTreeModel);
     m_folderTree->setFrameShape(QFrame::NoFrame);
     m_folderTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -104,44 +149,69 @@ void FolderPanel::buildUi()
             });
 
     // ── Tags section ──────────────────────────────────────────────────────────
-    auto* tagHeader = new QWidget;
-    tagHeader->setObjectName(QStringLiteral("sectionHeader"));
-    auto* thLayout = new QHBoxLayout(tagHeader);
-    thLayout->setContentsMargins(12, 8, 8, 8);
-    auto* tagLabel = new QLabel(QStringLiteral("FILTER BY TAG"));
+    m_tagHeader = new QWidget;
+    m_tagHeader->setObjectName(QStringLiteral("sectionHeader"));
+    auto* thLayout = new QHBoxLayout(m_tagHeader);
+    thLayout->setContentsMargins(10, 14, 2, 4);
+    auto* tagLabel = new QLabel(QStringLiteral("TAGS"));
     tagLabel->setObjectName(QStringLiteral("sectionLabel"));
+    auto* clear = new QPushButton(QStringLiteral("Clear"));
+    clear->setObjectName(QStringLiteral("linkButton"));
+    clear->setCursor(Qt::PointingHandCursor);
+    clear->setToolTip(QStringLiteral("Show papers with any tag"));
+    connect(clear, &QPushButton::clicked, this, &FolderPanel::clearTagFilter);
+    m_clearTags = clear;
     thLayout->addWidget(tagLabel);
+    thLayout->addStretch();
+    thLayout->addWidget(clear);
 
     m_tagContainer = new QWidget;
+    m_tagContainer->setObjectName(QStringLiteral("tagList"));
     auto* tagScroll = new QScrollArea;
     tagScroll->setWidget(m_tagContainer);
     tagScroll->setWidgetResizable(true);
     tagScroll->setFrameShape(QFrame::NoFrame);
     tagScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tagScroll = tagScroll;
 
     // ── Assemble ──────────────────────────────────────────────────────────────
     root->addWidget(folderHeader);
-    //root->addWidget(allItem);
-    root->addWidget(m_folderTree, 3);       // Folder tree gets 3x the space
-    root->addWidget(tagHeader);
-    root->addWidget(tagScroll, 1);          // Tags get 1x the space
+    root->addWidget(m_folderTree, 3);
+    root->addWidget(m_tagHeader);
+    root->addWidget(tagScroll, 2);
 
     buildTagChips();
 }
 
+void FolderPanel::showAll()
+{
+    m_library->button(0)->setChecked(true);
+    m_folderTree->clearSelection();
+    m_folderTree->setCurrentIndex({});
+    emit collectionSelected(SearchFilterProxy::Collection::All);
+}
+
+void FolderPanel::setCounts(int all, int recent, int unread)
+{
+    const int values[] = {all, recent, unread};
+    for (int i = 0; i < 3; ++i)
+        m_counts[i]->setText(values[i] ? QString::number(values[i]) : QString());
+}
+
 void FolderPanel::buildTagChips()
 {
-    // Clear existing layout and children
     delete m_tagContainer->layout();
     const auto children = m_tagContainer->findChildren<QWidget*>(
                               QString(), Qt::FindDirectChildrenOnly);
     for (auto* w : children) w->deleteLater();
 
     auto* layout = new QVBoxLayout(m_tagContainer);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(4);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(1);
 
     const QStringList tags = m_tagModel->allTags();
+    m_tagHeader->setVisible(!tags.isEmpty());
+    m_tagScroll->setVisible(!tags.isEmpty());
 
     // A tag can leave the vocabulary between two builds — deleted here, renamed
     // by a teammate — and an active filter naming one that is gone would quietly
@@ -155,26 +225,27 @@ void FolderPanel::buildTagChips()
         m_activeTags = stillReal;
         emit tagsSelected(m_activeTags);
     }
+    m_clearTags->setVisible(!m_activeTags.isEmpty());
 
     for (const QString& tag : tags) {
         auto* chip = new QPushButton(tag, m_tagContainer);
         chip->setCheckable(true);
         chip->setChecked(m_activeTags.contains(tag));
-        chip->setObjectName(QStringLiteral("tagChip"));
-
-        // Deterministic colour per tag
-        const int hue = static_cast<int>(qHash(tag) % 360);
-        const QColor c = QColor::fromHsl(hue, 120, 55);
-        chip->setStyleSheet(QStringLiteral(
-            "QPushButton {"
-            "  background: #2d3035; border: 1px solid %1;"
-            "  border-radius: 12px; padding: 3px 10px;"
-            "  color: %2; text-align: left;"
-            "}"
-            "QPushButton:checked {"
-            "  background: %1; color: white;"
-            "}"
-        ).arg(c.name(), c.lighter(160).name()));
+        chip->setObjectName(QStringLiteral("tagRow"));
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setToolTip(QStringLiteral("Show papers tagged “%1”; pick more to narrow further").arg(tag));
+        QPixmap dot(16 * devicePixelRatioF(), 16 * devicePixelRatioF());
+        dot.setDevicePixelRatio(devicePixelRatioF());
+        dot.fill(Qt::transparent);
+        {
+            QPainter painter(&dot);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(ListDelegate::tagColor(tag));
+            painter.drawEllipse(QPointF(8, 8), 3.5, 3.5);
+        }
+        chip->setIcon(QIcon(dot));
+        chip->setIconSize(QSize(16, 16));
 
         connect(chip, &QPushButton::toggled, this,
                 [this, tag](bool checked) {
@@ -182,6 +253,7 @@ void FolderPanel::buildTagChips()
                         m_activeTags.append(tag);
                     else
                         m_activeTags.removeAll(tag);
+                    m_clearTags->setVisible(!m_activeTags.isEmpty());
                     emit tagsSelected(m_activeTags);
                 });
         layout->addWidget(chip);
@@ -212,6 +284,11 @@ void FolderPanel::clearTagFilter()
 
 void FolderPanel::onFolderClicked(const QModelIndex& idx)
 {
+    if (QAbstractButton* checked = m_library->checkedButton()) {
+        m_library->setExclusive(false);
+        checked->setChecked(false);
+        m_library->setExclusive(true);
+    }
     emit folderSelected(idx.data(Qt::UserRole).toString());
 }
 

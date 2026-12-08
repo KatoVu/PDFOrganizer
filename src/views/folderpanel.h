@@ -1,7 +1,9 @@
 #pragma once
 #include <QWidget>
 #include <QStringList>
+#include "utils/searchfilterproxy.h"
 
+class QButtonGroup;
 class QTreeView;
 class QListWidget;
 class QLabel;
@@ -38,10 +40,19 @@ public:
 
     [[nodiscard]] QStringList activeTags() const { return m_activeTags; }
 
+    /// Back to All papers, as if its row were clicked.
+    void showAll();
+
+    /// Paper counts beside All papers, Recently opened and Unread.
+    void setCounts(int all, int recent, int unread);
+
 signals:
     void folderSelected          (const QString& folderPath);  ///< "" = All
     void tagsSelected            (const QStringList& tags);
     void addFolderRequested      ();
+    void joinRequested           ();
+    void openPdfRequested        ();
+    void collectionSelected      (SearchFilterProxy::Collection collection);
     void removeFolderRequested   (const QString& folderPath);
 
 protected:
@@ -55,12 +66,17 @@ private slots:
 private:
     void buildUi();
     void buildTagChips();
-    QWidget* makeTagChip(const QString& tag);
+    QWidget* addLibraryRow(SearchFilterProxy::Collection collection, int icon, const QString& name);
 
     FolderTreeModel* m_folderTreeModel;
     TagModel*        m_tagModel;
 
     QTreeView*    m_folderTree   = nullptr;
     QWidget*      m_tagContainer = nullptr;
+    QWidget*      m_tagHeader    = nullptr;
+    QWidget*      m_tagScroll    = nullptr;
+    QWidget*      m_clearTags    = nullptr;
+    QButtonGroup* m_library      = nullptr;
+    QLabel*       m_counts[3]    = {};
     QStringList   m_activeTags;
 };

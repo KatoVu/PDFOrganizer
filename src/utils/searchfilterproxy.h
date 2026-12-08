@@ -2,6 +2,7 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QStringList>
+#include <QDateTime>
 
 /**
  * @brief Proxy model that applies full-text search (by name) and
@@ -19,7 +20,14 @@ class SearchFilterProxy : public QSortFilterProxyModel
     Q_OBJECT
 
 public:
+    /// The sidebar's library rows: everything, opened in the last 30 days, never opened.
+    enum class Collection { All, Recent, Unread };
+
     explicit SearchFilterProxy(QObject* parent = nullptr);
+
+    void setCollection(Collection collection);
+    [[nodiscard]] Collection collection() const { return m_collection; }
+    static bool inCollection(Collection collection, const QDateTime& lastOpened);
 
     void setSearchText  (const QString& text);
     void setActiveTags  (const QStringList& tags);
@@ -41,5 +49,6 @@ private:
     QString     m_searchText;
     QStringList m_activeTags;
     QString     m_folderFilter;
+    Collection  m_collection = Collection::All;
     QSet<QString> m_textMatches;
 };

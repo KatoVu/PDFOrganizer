@@ -1,6 +1,6 @@
 #include "pdfmodel.h"
-#include <QFont>
-#include <QColor>
+#include <QDir>
+#include <QLocale>
 
 PdfModel::PdfModel(QObject* parent)
     : QAbstractTableModel(parent)
@@ -42,6 +42,14 @@ QVariant PdfModel::data(const QModelIndex& index, int role) const
     case SyncStateRole:   return static_cast<int>(m_syncMarks.value(f.filePath).state);
     case SyncDetailRole:  return m_syncMarks.value(f.filePath).detail;
     case PendingMetaRole: return m_pendingMeta.contains(f.filePath);
+    case SortRole:
+        switch (index.column()) {
+        case ColFolder:     return QDir(f.folderPath).dirName();
+        case ColTags:       return f.tags.join(QLatin1String(", "));
+        case ColLastOpened: return f.lastOpened;
+        case ColSize:       return f.fileSizeBytes;
+        default:            return f.fileName;
+        }
     default: break;
     }
 
@@ -49,17 +57,18 @@ QVariant PdfModel::data(const QModelIndex& index, int role) const
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
         case ColFileName:   return f.fileName;
-        case ColFolder:     return f.folderPath;
+        case ColFolder:     return QDir(f.folderPath).dirName();
         case ColTags:       return f.tags.join(QLatin1String(", "));
-        case ColLastOpened:
-            return f.lastOpened.isValid()
-                ? QLocale().toString(f.lastOpened, QLocale::ShortFormat)
-                : QStringLiteral("Never");
+        case ColLastOpened: return relativeDate(f.lastOpened);
         case ColSize:       return f.formattedSize();
         }
     }
 
     if (role == Qt::ToolTipRole) {
+        if (index.column() == ColFolder)
+            return f.folderPath;
+        if (index.column() == ColLastOpened && f.lastOpened.isValid())
+            return QLocale().toString(f.lastOpened, QLocale::LongFormat);
         // The path answers "which file"; the sync line answers the question the
         // coloured dot on the row raises but cannot spell out.
         QStringList lines{f.filePath};
@@ -80,16 +89,33 @@ QVariant PdfModel::data(const QModelIndex& index, int role) const
     return {};
 }
 
+QString PdfModel::relativeDate(const QDateTime& when)
+{
+    if (!when.isValid())
+        return QStringLiteral("—");
+    const QLocale locale;
+    const QDate day = when.date();
+    const qint64 ago = day.daysTo(QDate::currentDate());
+    if (ago == 0)
+        return QStringLiteral("Today, %1").arg(locale.toString(when.time(), QLocale::ShortFormat));
+    if (ago == 1)
+        return QStringLiteral("Yesterday");
+    if (ago > 1 && ago < 7)
+        return locale.dayName(day.dayOfWeek());
+    return locale.toString(day, day.year() == QDate::currentDate().year() ? QStringLiteral("d MMM")
+                                                                          : QStringLiteral("d MMM yyyy"));
+}
+
 QVariant PdfModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return {};
 
     switch (section) {
-    case ColFileName:   return QStringLiteral("File Name");
+    case ColFileName:   return QStringLiteral("Name");
     case ColFolder:     return QStringLiteral("Folder");
     case ColTags:       return QStringLiteral("Tags");
-    case ColLastOpened: return QStringLiteral("Last Opened");
+    case ColLastOpened: return QStringLiteral("Opened");
     case ColSize:       return QStringLiteral("Size");
     }
     return {};

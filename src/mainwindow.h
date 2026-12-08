@@ -16,7 +16,6 @@ class QListWidget;
 class QListWidgetItem;
 class QProgressBar;
 class QPushButton;
-class QTabWidget;
 class QTextEdit;
 class QTimer;
 class QVBoxLayout;
@@ -36,7 +35,6 @@ class Updater;
 class FolderPanel;
 class ListView;
 class GridView;
-class RecentView;
 class ReaderWindow;
 class AnnotationStore;
 class TextIndexer;
@@ -57,11 +55,11 @@ enum class TagVocabOp;
  * Layout
  * ──────
  *  ┌─[MenuBar]───────────────────────────────────────────────────────────┐
- *  ├─[ToolBar: search | Group | List/Grid | Tag Mgr | Settings]──────────┤
- *  │ ┌──[FolderPanel]──┬──[StackedWidget:  ├──[RecentView]──────────┐ │
- *  │ │  Folders        │   ListView |      │  Recently Opened       │ │
- *  │ │  Tag filters    │   GridView]       │  Card-based panel      │ │
- *  │ │                 │   PDF cards/rows  │                        │ │
+ *  ├─[ToolBar: sidebar | search ............ | List/Grid | details]─────┤
+ *  │ ┌──[FolderPanel]──┬──[StackedWidget:  ├──[Detail pane]─────────┐ │
+ *  │ │  Library rows   │   ListView |      │  The paper, its group, │ │
+ *  │ │  Folders        │   GridView |      │  its notes             │ │
+ *  │ │  Tags           │   empty page]     │                        │ │
  *  │ └─────────────────┴───────────────────┴────────────────────────┘ │
  *  └─[StatusBar: count | scan status | signed-in user]───────────────────┘
  *
@@ -191,6 +189,8 @@ private slots:
     /// A panel switched from hidden to shown resets to its default width;
     /// one left shown keeps whatever width the user dragged it to.
     void applyPanelVisibility(bool showFolderPanel, bool showRecentPanel);
+    void chooseAndRead();
+    void showCurrentView();
     void onScanFinished(const QString& folder);
 
 private:
@@ -570,11 +570,22 @@ private:
     QStackedWidget*  m_viewStack   = nullptr;
     ListView*        m_listView    = nullptr;
     GridView*        m_gridView    = nullptr;
-    QTabWidget*      m_rightTabs   = nullptr;
-    RecentView*      m_recentView  = nullptr;
+    QWidget*         m_detailPane  = nullptr;
+    QWidget*         m_emptyPage   = nullptr;
+    QLabel*          m_emptyTitle  = nullptr;
+    QLabel*          m_emptyText   = nullptr;
+    QWidget*         m_emptyActions = nullptr;
+    QPushButton*     m_clearFiltersBtn = nullptr;
     ReaderWindow*    m_reader      = nullptr;
+    QWidget*         m_fileBlock   = nullptr;
+    QLabel*          m_detailHint  = nullptr;
     QLabel*          m_detailTitle = nullptr;
     QLabel*          m_detailMeta  = nullptr;
+    QLabel*          m_detailInfo  = nullptr;
+    QWidget*         m_signInCard  = nullptr;
+    QWidget*         m_groupBlock  = nullptr;
+    QWidget*         m_inviteRow   = nullptr;
+    QWidget*         m_notesBlock  = nullptr;
     QLabel*          m_groupHeader = nullptr;
     QLabel*          m_groupMeta   = nullptr;
     QLabel*          m_membersTitle = nullptr;
@@ -588,8 +599,8 @@ private:
     /// file's notes every 10s while signed in. Started in onSignedIn(),
     /// stopped whenever the session ends.
     QTimer*          m_notesPollTimer = nullptr;
-    QPushButton*     m_renameGroupBtn = nullptr;
-    QPushButton*     m_leaveGroupBtn  = nullptr;
+    QAction*         m_renameGroupAction = nullptr;
+    QAction*         m_leaveGroupAction  = nullptr;
     QPushButton*     m_syncBtn     = nullptr;
     QPushButton*     m_shareBtn    = nullptr;
     QLabel*          m_shareCodeLabel = nullptr;
@@ -604,6 +615,8 @@ private:
     QLabel*          m_groupLabel  = nullptr;
     QAction*         m_listAction  = nullptr;
     QAction*         m_gridAction  = nullptr;
+    QAction*         m_sidebarAction = nullptr;
+    QAction*         m_detailsAction = nullptr;
     QAction*         m_signInAction  = nullptr;
     QAction*         m_signOutAction = nullptr;
     QAction*         m_joinFolderAction = nullptr;
@@ -615,7 +628,7 @@ private:
     // ── Status bar ────────────────────────────────────────────────────────────
     QLabel*          m_statusLabel = nullptr;
     QLabel*          m_scanLabel   = nullptr;
-    QLabel*          m_userLabel   = nullptr;
+    QPushButton*     m_userLabel   = nullptr;
     /// "↓3 to download in Papers" — clickable, and hidden when everything is up
     /// to date. Non-modal on purpose: being out of sync is a fact to report,
     /// not a decision to demand.
