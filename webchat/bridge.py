@@ -3,8 +3,8 @@
 The reader starts this once and keeps it running. It reads one JSON request per line on stdin
 and writes one JSON answer per line on stdout, matched by ``id``:
 
-  {"id": 1, "op": "ask", "chat": "<key>", "opening": "...", "followup": "..."}
-        -> {"id": 1, "text": "<the reply, as Markdown>", "opened": true}
+  {"id": 1, "op": "ask", "chat": "<key>", "opening": "...", "followup": "...", "files": ["<path>"]}
+        -> {"id": 1, "text": "<the reply, as Markdown>", "opened": true, "files_blocked": false}
   {"id": 2, "op": "forget", "chat": "<key>"}  -> {"id": 2}
   {"id": 3, "op": "login"}                     -> {"id": 3}
   any failure                                  -> {"id": n, "error": "<message>", "kind": "<error class>"}
@@ -12,7 +12,9 @@ and writes one JSON answer per line on stdout, matched by ``id``:
 Each chat key gets a tab of its own. A key without a live tab starts a new conversation there
 with ``opening``, which carries the instructions and the context; a key whose tab is still open
 is sent ``followup``. ``opened`` says which of the two went. Several chats are answered at once,
-one thread taking turns between their tabs of one browser. The browser closes once the last chat
+one thread taking turns between their tabs of one browser. ``files`` (images) are attached
+when the site takes them; when it will not, as Gemini signed out, the question goes without
+them and ``files_blocked`` says so. The browser closes once the last chat
 is forgotten, when stdin closes, or after ten idle minutes.
 """
 
@@ -117,7 +119,8 @@ class Bridge:
             op = request.get("op")
             if op == "ask":
                 opening = request["opening"]
-                self.ask(rid, request["chat"], opening, request.get("followup") or opening)
+                files = [str(f) for f in request.get("files") or []]
+                self.ask(rid, request["chat"], opening, request.get("followup") or opening, files)
             elif op == "forget":
                 self.forget(request["chat"])
                 self.write({"id": rid})
@@ -132,7 +135,7 @@ class Bridge:
             traceback.print_exc(file=sys.stderr)
             self.write({"id": rid, "error": str(error) or type(error).__name__, "kind": "BridgeError"})
 
-    def ask(self, rid: Any, chat: str, opening: str, followup: str) -> None:
+    def ask(self, rid: Any, chat: str, opening: str, followup: str, files: list[str] | None = None) -> None:
         if any(waiting == chat for waiting, _, _ in self.pending.values()):
             raise WebChatError("This conversation is still waiting for its last answer.")
         if self.session is None:
@@ -146,7 +149,7 @@ class Bridge:
             self.tabs[chat] = tab
 
         try:
-            sent = self.session.send(opening if opened else followup, new_chat=opened, page=tab)
+            sent = self.session.send(opening if opened else followup, new_chat=opened, page=tab, files=files or None)
         except WebChatError:
             self.drop(chat)
             raise
@@ -165,7 +168,10 @@ class Bridge:
                 continue
             if reply is not None:
                 del self.pending[rid]
-                self.write({"id": rid, "text": self.markdown(sent.page) or reply.text, "opened": opened})
+                answer = {"id": rid, "text": self.markdown(sent.page) or reply.text, "opened": opened}
+                if getattr(sent, "files_blocked", False):
+                    answer["files_blocked"] = True
+                self.write(answer)
 
     def forget(self, chat: str) -> None:
         for rid, (waiting, _, _) in list(self.pending.items()):

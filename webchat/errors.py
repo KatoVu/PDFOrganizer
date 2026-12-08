@@ -78,3 +78,7 @@ class ResponseTimeoutError(WebChatError):
     """The reply did not start, or did not finish, in time."""
 
     retryable = True
+
+
+class UploadBlockedError(WebChatError):
+    """The site would not take a file: its upload is off for this visitor (signed out) or it refused one."""

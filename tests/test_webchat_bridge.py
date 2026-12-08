@@ -43,9 +43,12 @@ class Session:
     def tab(self, index):
         return self.tabs.setdefault(index, Page())
 
-    def send(self, prompt, *, new_chat, page):
+    def send(self, prompt, *, new_chat, page, files=None):
         page.sent.append((prompt, new_chat))
-        return Sent(page, prompt)
+        sent = Sent(page, prompt)
+        sent.files = files
+        sent.files_blocked = bool(files) and files[0].endswith("blocked.png")
+        return sent
 
     def check(self, sent):
         if self.fail_check:
@@ -160,3 +163,17 @@ def test_bad_requests_answer_with_an_error_and_keep_the_bridge_running():
     out, _ = run([{"id": 1, "op": "nope"}, {"id": 2, "op": "ask"}, ask(3, "a")], [Session()])
     assert out[0]["kind"] == "BridgeError" and out[1]["kind"] == "BridgeError"
     assert out[2]["text"] == "re: open 3"
+
+
+def test_images_go_with_the_question_and_a_refusal_is_reported():
+    session = Session()
+    out = []
+    bridge = Bridge(lambda signing_in: session, out.append)
+    bridge.handle({**ask(1, "a"), "files": ["/tmp/area.png"]})
+    sent = next(iter(bridge.pending.values()))[1]
+    assert sent.files == ["/tmp/area.png"]
+    bridge.poll()
+    assert out[-1] == {"id": 1, "text": "re: open 1", "opened": True}
+    bridge.handle({**ask(2, "b"), "files": ["/tmp/blocked.png"]})
+    bridge.poll()
+    assert out[-1] == {"id": 2, "text": "re: open 2", "opened": True, "files_blocked": True}
