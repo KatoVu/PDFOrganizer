@@ -35,6 +35,7 @@
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
 #include "views/detailsection.h"
+#include "views/wraptext.h"
 #include "views/paperpanel.h"
 #include "views/graphpanel.h"
 #include "views/readerpane.h"
@@ -2590,6 +2591,8 @@ void MainWindow::updateSyncButton() {
   // While this group is syncing the button stops being an invitation and
   // becomes a status: pressing it again could only duplicate work in flight.
   if (groupId >= 0 && groupId == m_syncingGroup) {
+    m_syncStatus->setText(QStringLiteral("Syncing now. The status bar shows how far along it is."));
+    m_syncStatus->show();
     m_syncBtn->setText(QStringLiteral("Syncing…"));
     m_syncBtn->setEnabled(false);
     m_syncBtn->setToolTip(
@@ -2603,6 +2606,18 @@ void MainWindow::updateSyncButton() {
   m_syncBtn->setEnabled(groupId >= 0);
   m_syncBtn->setText(badge.isEmpty() ? QStringLiteral("Sync")
                                      : QStringLiteral("Sync %1").arg(badge));
+
+  QStringList status;
+  if (groupId >= 0 && !counts.known)
+    status << QStringLiteral("Checking what changed…");
+  else if (groupId >= 0 && counts.inSync())
+    status << QStringLiteral("Up to date with the group");
+  if (counts.uploads > 0)
+    status << QStringLiteral("%1 to upload").arg(counts.uploads);
+  if (counts.downloads > 0)
+    status << QStringLiteral("%1 new from the group").arg(counts.downloads);
+  m_syncStatus->setText(status.join(QStringLiteral("  ·  ")));
+  m_syncStatus->setVisible(!status.isEmpty());
 
   QString tip = counts.describe();
   if (m_syncingGroup >= 0) {
@@ -3062,40 +3077,21 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
   bl->setContentsMargins(10, 8, 10, 8);
   bl->setSpacing(6);
 
-  auto *headerRow = new QHBoxLayout;
-  QString heading = QStringLiteral("%1 · %2").arg(
-      note.authorName.isEmpty() ? QStringLiteral("You") : note.authorName,
-      note.createdAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd hh:mm")));
+  // One wrapping line, so a long name never pushes the pane wider than it is.
+  QString when = PdfModel::relativeDate(note.createdAt.toLocalTime());
   if (note.isAnchored())
-    heading += QStringLiteral(" · p. %1").arg(note.page + 1);
-  auto *header = new QLabel(heading, bubble);
-  QFont hfont = header->font();
-  hfont.setBold(true);
-  header->setFont(hfont);
+    when += QStringLiteral(" · p. %1").arg(note.page + 1);
+  auto *header = new QLabel(
+      QStringLiteral("<b>%1</b>&nbsp; <span style='color:#8a8d95;'>%2</span>")
+          .arg((note.authorName.isEmpty() ? QStringLiteral("You") : note.authorName)
+                   .toHtmlEscaped(),
+               when),
+      bubble);
+  header->setTextFormat(Qt::RichText);
+  header->setWordWrap(true);
+  header->setMinimumWidth(1);
   header->setStyleSheet(QStringLiteral("color: #e0e3e8; font-size: 9pt;"));
-  headerRow->addWidget(header);
-  headerRow->addStretch();
-
-  // Edit and Delete appear only on your own notes. The backend refuses them
-  // for anyone else regardless, so this is presentation, not enforcement.
-  if (m_store->canEdit(note)) {
-    auto *editBtn = new QPushButton(QStringLiteral("Edit"), bubble);
-    auto *deleteBtn = new QPushButton(QStringLiteral("Delete"), bubble);
-    for (QPushButton *button : {editBtn, deleteBtn}) {
-      button->setFlat(true);
-      button->setCursor(Qt::PointingHandCursor);
-      button->setStyleSheet(
-          QStringLiteral("padding: 0 6px; font-size: 8pt; color: #8a8d95;"));
-    }
-    headerRow->addWidget(editBtn);
-    headerRow->addWidget(deleteBtn);
-
-    connect(editBtn, &QPushButton::clicked, this,
-            [this, note]() { editNote(note); });
-    connect(deleteBtn, &QPushButton::clicked, this,
-            [this, note]() { deleteNote(note); });
-  }
-  bl->addLayout(headerRow);
+  bl->addWidget(header);
 
   if (!note.quote.trimmed().isEmpty()) {
     QString quote = note.quote.simplified();
@@ -3103,14 +3099,18 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
       quote = quote.left(160).trimmed() + QStringLiteral("…");
     auto *quoteLabel = new QLabel(QStringLiteral("“%1”").arg(quote), bubble);
     quoteLabel->setWordWrap(true);
+    quoteLabel->setMinimumWidth(1);
     quoteLabel->setStyleSheet(QStringLiteral(
         "color: #c9ccd2; background: #2a2d33; border-radius: 5px; padding: 5px 8px;"));
     bl->addWidget(quoteLabel);
   }
 
-  auto *body = new QLabel(note.body, bubble);
-  body->setWordWrap(true);
-  body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  auto *body = new WrapText(bubble);
+  body->setObjectName(QStringLiteral("noteBody"));
+  if (note.ai)
+    body->setMarkdown(note.body);
+  else
+    body->setPlainText(note.body);
   bl->addWidget(body);
 
   QStringList footer;
@@ -3119,15 +3119,19 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
   else if (note.sync == Annotation::Sync::Rejected)
     footer << QStringLiteral("not shared");
   else if (note.version > 1)
-    footer << QStringLiteral("edited %1").arg(note.updatedAt.toLocalTime().toString(
-        QStringLiteral("yyyy-MM-dd hh:mm")));
+    footer << QStringLiteral("edited %1").arg(
+        PdfModel::relativeDate(note.updatedAt.toLocalTime()));
   if (replies > 0)
     footer << (replies == 1 ? QStringLiteral("1 reply")
                             : QStringLiteral("%1 replies").arg(replies));
   if (note.resolved)
     footer << QStringLiteral("resolved");
+  auto *footerRow = new QHBoxLayout;
+  footerRow->setSpacing(2);
   if (!footer.isEmpty()) {
     auto *meta = new QLabel(footer.join(QStringLiteral(" · ")), bubble);
+    meta->setWordWrap(true);
+    meta->setMinimumWidth(1);
     meta->setStyleSheet(
         note.isPending()
             ? QStringLiteral("color: #d0a24c; font-size: 8pt;")
@@ -3136,12 +3140,35 @@ QWidget *MainWindow::buildNoteBubble(const Annotation &note, int replies) {
       meta->setToolTip(QStringLiteral(
           "Written on this machine and not sent yet. It goes to the group "
           "once this file is in it and you are online."));
-    bl->addWidget(meta);
+    footerRow->addWidget(meta, 1);
+  } else {
+    footerRow->addStretch();
   }
+
+  // Edit and Delete appear only on your own notes. The backend refuses them
+  // for anyone else regardless, so this is presentation, not enforcement.
+  if (m_store->canEdit(note)) {
+    auto *editBtn = new QPushButton(QStringLiteral("Edit"), bubble);
+    auto *deleteBtn = new QPushButton(QStringLiteral("Delete"), bubble);
+    for (QPushButton *button : {editBtn, deleteBtn}) {
+      button->setObjectName(QStringLiteral("detailSectionAction"));
+      button->setCursor(Qt::PointingHandCursor);
+      footerRow->addWidget(button);
+    }
+    connect(editBtn, &QPushButton::clicked, this,
+            [this, note]() { editNote(note); });
+    connect(deleteBtn, &QPushButton::clicked, this,
+            [this, note]() { deleteNote(note); });
+  }
+  if (!footerRow->isEmpty())
+    bl->addLayout(footerRow);
+  else
+    delete footerRow;
 
   bubble->setStyleSheet(QStringLiteral(
       "QWidget#noteBubble { background: #24262b; border: 1px solid #2b2e33; "
-      "border-radius: 8px; } QWidget#noteBubble QLabel { background: transparent; }"));
+      "border-radius: 8px; } QWidget#noteBubble QLabel { background: transparent; } "
+      "#noteBody { background: transparent; border: none; color: #e0e3e8; }"));
   return bubble;
 }
 
@@ -4431,14 +4458,24 @@ QWidget *MainWindow::buildDetailPane() {
   m_detailMeta = new QLabel(m_fileBlock);
   m_detailMeta->setObjectName(QStringLiteral("detailMeta"));
   m_detailMeta->setWordWrap(true);
+  // Tags belong to the paper, so they sit with its name, not in a section.
+  m_detailTags = new QLabel(m_fileBlock);
+  m_detailTags->setObjectName(QStringLiteral("detailTags"));
+  m_detailTags->setWordWrap(true);
+  m_detailTags->setTextFormat(Qt::RichText);
   titles->addWidget(m_detailTitle);
   titles->addWidget(m_detailMeta);
+  titles->addSpacing(2);
+  titles->addWidget(m_detailTags);
   fileLayout->addLayout(titles);
+  connect(m_detailTags, &QLabel::linkActivated, this, [this]() {
+    if (!m_selectedFilePath.isEmpty())
+      onEditTagsRequested(m_selectedFilePath);
+  });
 
   auto *actions = new QHBoxLayout;
   actions->setSpacing(6);
   auto *openBtn = new QPushButton(QStringLiteral("Open"), m_fileBlock);
-  openBtn->setObjectName(QStringLiteral("primaryButton"));
   openBtn->setToolTip(QStringLiteral(
       "Read it here, with the group's highlights and notes (Enter)"));
   auto *revealBtn = new QPushButton(QStringLiteral("Show in Folder"), m_fileBlock);
@@ -4446,7 +4483,6 @@ QWidget *MainWindow::buildDetailPane() {
   actions->addWidget(revealBtn);
   actions->addStretch();
   fileLayout->addLayout(actions);
-  fileLayout->addSpacing(4);
   connect(openBtn, &QPushButton::clicked, this, [this]() {
     if (!m_selectedFilePath.isEmpty())
       onFileActivated(m_selectedFilePath);
@@ -4456,42 +4492,40 @@ QWidget *MainWindow::buildDetailPane() {
       PdfOpener::reveal(m_selectedFilePath);
   });
 
-  const auto headerButton = [](const QString &text, const QString &tip,
-                               QWidget *parent) {
-    auto *button = new QPushButton(text, parent);
-    button->setObjectName(QStringLiteral("detailSectionAction"));
-    button->setCursor(Qt::PointingHandCursor);
-    button->setToolTip(tip);
-    return button;
-  };
+  root->addWidget(m_fileBlock);
 
-  auto *info = new DetailSection(QStringLiteral("info"), QStringLiteral("Info"),
-                                 m_fileBlock);
-  m_detailInfo = new QLabel(info);
+  // ── Sync ──────────────────────────────────────────────────────────────────
+  // The folder's one everyday action, so it sits right under the paper in a
+  // card of its own, outside the sections that fold away.
+  m_syncCard = new QFrame(pane);
+  m_syncCard->setObjectName(QStringLiteral("detailCard"));
+  auto *syncLayout = new QVBoxLayout(m_syncCard);
+  syncLayout->setContentsMargins(14, 12, 14, 14);
+  syncLayout->setSpacing(3);
+  m_groupHeader = new QLabel(m_syncCard);
+  m_groupHeader->setObjectName(QStringLiteral("groupName"));
+  m_groupHeader->setWordWrap(true);
+  m_syncStatus = new QLabel(m_syncCard);
+  m_syncStatus->setObjectName(QStringLiteral("detailMeta"));
+  m_syncStatus->setWordWrap(true);
+  m_syncBtn = new QPushButton(QStringLiteral("Sync"), m_syncCard);
+  m_syncBtn->setObjectName(QStringLiteral("primaryButton"));
+  syncLayout->addWidget(m_groupHeader);
+  syncLayout->addWidget(m_syncStatus);
+  syncLayout->addSpacing(8);
+  syncLayout->addWidget(m_syncBtn);
+  root->addSpacing(10);
+  root->addWidget(m_syncCard);
+
+  m_infoSection = new DetailSection(QStringLiteral("info"), QStringLiteral("Info"), pane);
+  m_detailInfo = new QLabel(m_infoSection);
   m_detailInfo->setObjectName(QStringLiteral("detailInfo"));
   m_detailInfo->setWordWrap(true);
   m_detailInfo->setTextFormat(Qt::RichText);
   m_detailInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  info->body()->addWidget(m_detailInfo);
-  fileLayout->addWidget(info);
-
-  m_tagsSection = new DetailSection(QStringLiteral("tags"),
-                                    QStringLiteral("Tags"), m_fileBlock);
-  auto *tagsBtn = headerButton(QStringLiteral("Edit"),
-                               QStringLiteral("Add or remove this paper's tags"),
-                               m_tagsSection);
-  m_tagsSection->actions()->addWidget(tagsBtn);
-  m_detailTags = new QLabel(m_tagsSection);
-  m_detailTags->setObjectName(QStringLiteral("detailTags"));
-  m_detailTags->setWordWrap(true);
-  m_detailTags->setTextFormat(Qt::RichText);
-  m_tagsSection->body()->addWidget(m_detailTags);
-  fileLayout->addWidget(m_tagsSection);
-  connect(tagsBtn, &QPushButton::clicked, this, [this]() {
-    if (!m_selectedFilePath.isEmpty())
-      onEditTagsRequested(m_selectedFilePath);
-  });
-  root->addWidget(m_fileBlock);
+  m_infoSection->body()->addWidget(m_detailInfo);
+  root->addSpacing(8);
+  root->addWidget(m_infoSection);
 
   // ── Signed out: one invitation instead of a wall of disabled controls ─────
   m_signInCard = new QFrame(pane);
@@ -4543,11 +4577,6 @@ QWidget *MainWindow::buildDetailPane() {
   moreBtn->setMenu(groupMenu);
   groupSection->actions()->addWidget(moreBtn);
 
-  m_groupHeader = new QLabel(groupSection);
-  m_groupHeader->setObjectName(QStringLiteral("groupName"));
-  m_groupHeader->setWordWrap(true);
-  groupLayout->addWidget(m_groupHeader);
-
   m_groupMeta = new QLabel(groupSection);
   m_groupMeta->setObjectName(QStringLiteral("detailMeta"));
   m_groupMeta->setWordWrap(true);
@@ -4566,13 +4595,6 @@ QWidget *MainWindow::buildDetailPane() {
   codeRow->addWidget(m_shareCodeLabel, 1);
   codeRow->addWidget(m_shareBtn);
   groupLayout->addLayout(codeRow);
-
-  auto *groupRow = new QHBoxLayout;
-  groupRow->setSpacing(6);
-  m_syncBtn = new QPushButton(QStringLiteral("Sync"), groupSection);
-  groupRow->addWidget(m_syncBtn);
-  groupRow->addStretch();
-  groupLayout->addLayout(groupRow);
 
   m_membersTitle = new QLabel(QStringLiteral("Members"), groupSection);
   m_membersTitle->setObjectName(QStringLiteral("detailSubhead"));
@@ -4595,8 +4617,6 @@ QWidget *MainWindow::buildDetailPane() {
   inviteLayout->addWidget(m_inviteEdit, 1);
   inviteLayout->addWidget(m_inviteBtn);
   groupLayout->addWidget(m_inviteRow);
-  root->addSpacing(4);
-  root->addWidget(groupSection);
 
   // ── Notes ─────────────────────────────────────────────────────────────────
   // What the group has said about the paper first, then a place to add to it.
@@ -4617,6 +4637,7 @@ QWidget *MainWindow::buildDetailPane() {
   m_addNoteBtn = new QPushButton(QStringLiteral("Add Note"), m_notesSection);
   notesLayout->addWidget(m_addNoteBtn, 0, Qt::AlignRight);
   root->addWidget(m_notesSection);
+  root->addWidget(groupSection);
   root->addStretch();
 
   connect(m_renameGroupAction, &QAction::triggered, this,
@@ -4649,6 +4670,7 @@ void MainWindow::refreshDetailPane() {
   const bool online = m_api && m_api->isAuthenticated();
 
   m_fileBlock->setVisible(hasFile);
+  m_infoSection->setVisible(hasFile);
   m_detailHint->setVisible(!hasFile);
   m_detailHint->setText(
       online ? QStringLiteral("Select a paper to see its details and the "
@@ -4704,16 +4726,14 @@ void MainWindow::refreshDetailPane() {
     m_detailInfo->setText(QStringLiteral("<table cellspacing='0' cellpadding='0'>%1</table>").arg(rows));
     m_detailInfo->setToolTip(file.filePath);
 
-    QStringList chips;
+    QStringList tags;
     for (const QString &tag : file.tags)
-      chips << QStringLiteral("<span style='background:#2b2e34; color:#d4d7dc;'>&nbsp;%1&nbsp;</span>")
-                   .arg(tag.toHtmlEscaped());
-    m_detailTags->setText(
-        chips.isEmpty()
-            ? QStringLiteral("<span style='color:#8a8d95;'>No tags yet. Edit adds some.</span>")
-            : QStringLiteral("<div style='line-height:170%;'>%1</div>")
-                  .arg(chips.join(QStringLiteral("&nbsp; "))));
-    m_tagsSection->setCount(chips.isEmpty() ? QString() : QString::number(chips.size()));
+      tags << QStringLiteral("<span style='background:#2b2e34; color:#d4d7dc;'>&nbsp;%1&nbsp;</span>")
+                  .arg(tag.toHtmlEscaped());
+    tags << QStringLiteral("<a href='tags' style='color:#8ab4ff; text-decoration:none;'>%1</a>")
+                .arg(file.tags.isEmpty() ? QStringLiteral("+ Add tags") : QStringLiteral("Edit tags"));
+    m_detailTags->setText(QStringLiteral("<div style='line-height:170%;'>%1</div>")
+                              .arg(tags.join(QStringLiteral("&nbsp; "))));
   }
 
   m_signInCard->setVisible(!online);
@@ -4722,7 +4742,9 @@ void MainWindow::refreshDetailPane() {
   const ApiGroup group = activeGroup();
   const bool hasGroup = group.isValid();
   const bool isOwner = hasGroup && group.isOwner();
-  m_groupBlock->setVisible(online && !activeFolderPath().isEmpty());
+  const bool groupShown = online && !activeFolderPath().isEmpty();
+  m_groupBlock->setVisible(groupShown);
+  m_syncCard->setVisible(groupShown);
 
   // Only the group's owner — whoever added the folder, unless they handed it on — may rename it
   // or change who is in it. Everyone else gets the roster and a way out.

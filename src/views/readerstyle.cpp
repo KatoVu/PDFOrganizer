@@ -476,7 +476,7 @@ QString styleSheet()
             border-radius: 5px;
             padding: 6px 9px;
         }
-        QLabel#threadBody { color: #e6e8ec; font-size: 10pt; }
+        #threadBody { color: #e6e8ec; font-size: 10pt; background: transparent; border: none; }
         QPlainTextEdit#threadEditor {
             background: #1e2024;
             border: 1px solid #3a3d42;
@@ -529,7 +529,7 @@ QString styleSheet()
         QWidget#askPanel, QFrame#askSetup { background: #1e2024; }
         QFrame#askSetup QLabel { background: transparent; }
         QLabel#askTitle { color: #e0e3e8; font-weight: 600; font-size: 11pt; background: transparent; }
-        QLabel#askBody { color: #e0e3e8; font-size: 10pt; background: transparent; }
+        #askBody { color: #e0e3e8; font-size: 10pt; background: transparent; border: none; }
         QLabel#askError { color: #ff8a80; font-size: 8pt; background: transparent; }
         QLabel#askDone { color: #7fbf8a; font-size: 8pt; background: transparent; }
         QPushButton#askCta {

@@ -3,6 +3,7 @@
 #include "controllers/annotationstore.h"
 #include "utils/mentions.h"
 #include "views/readerstyle.h"
+#include "views/wraptext.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -716,6 +717,7 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
         auto* quote = new QLabel(clip(entry.quote, 320), box);
         quote->setObjectName(QStringLiteral("threadQuote"));
         quote->setWordWrap(true);
+        quote->setMinimumWidth(1);
         quote->setStyleSheet(QStringLiteral("background: rgba(%1, %2, %3, 40);")
                                  .arg(tint.red())
                                  .arg(tint.green())
@@ -765,22 +767,17 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
         });
         QTimer::singleShot(0, edit, [edit] { edit->setFocus(); });
     } else if (!entry.body.isEmpty()) {
-        auto* body = new QLabel(box);
+        auto* body = new WrapText(box);
         body->setObjectName(QStringLiteral("threadBody"));
-        if (entry.ai) {
-            body->setTextFormat(Qt::MarkdownText);
-            body->setText(entry.body);
-        } else {
-            body->setTextFormat(Qt::RichText);
-            body->setText(Mentions::html(entry.body, m_pathsBySlug));
-        }
-        body->setWordWrap(true);
-        body->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
-        connect(body, &QLabel::linkActivated, this, [this](const QString& link) {
+        if (entry.ai)
+            body->setMarkdown(entry.body);
+        else
+            body->setHtml(Mentions::html(entry.body, m_pathsBySlug));
+        connect(body, &WrapText::linkActivated, this, [this](const QString& link) {
             if (link.startsWith(QLatin1String("paper:")))
                 emit paperRequested(QUrl::fromPercentEncoding(link.mid(6).toUtf8()));
         });
-        body->installEventFilter(this);
+        body->viewport()->installEventFilter(this);
         layout->addWidget(body);
     }
     return box;
