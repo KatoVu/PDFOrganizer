@@ -919,6 +919,10 @@ void ReaderPane::installShortcuts()
     bind(QStringLiteral("reader.zoomOut"), [this] { m_view->zoomBy(1 / 1.2); });
     bind(QStringLiteral("reader.fitWidth"), [this] { m_view->fitWidth(); });
     fixed(QKeySequence(Qt::Key_Escape), [this] {
+        for (const auto& handler : std::as_const(m_escapeHandlers)) {
+            if (handler())
+                return;
+        }
         if (m_popover->isVisible())
             m_view->clearSelection();
         else if (m_view->tool() != PageView::Tool::Select)
@@ -1069,6 +1073,15 @@ void ReaderPane::showSurface(QWidget* widget)
         emit tabRequested(widget, surface->name);
         break;
     }
+}
+
+bool ReaderPane::surfaceVisible(QWidget* widget) const
+{
+    for (const Surface& surface : m_surfaces) {
+        if (surface.widget == widget)
+            return surface.host ? surface.host->isVisible() : widget->isVisible();
+    }
+    return false;
 }
 
 void ReaderPane::fitPopover(const Surface& surface)

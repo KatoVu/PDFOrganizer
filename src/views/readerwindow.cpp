@@ -106,6 +106,12 @@ ReaderPane* ReaderWindow::open(const QString& filePath)
     });
     connect(pane, &ReaderPane::openFileRequested, this, &ReaderWindow::chooseFiles);
     connect(pane, &ReaderPane::libraryRequested, this, &ReaderWindow::libraryRequested);
+    connect(pane, &ReaderPane::paperRequested, this, [this, pane](const QString& path) {
+        if (isPdf(path))
+            open(path);
+        else
+            pane->showToast(tr("That paper is not on this computer yet. Sync its folder to read it."));
+    });
     connect(pane, &ReaderPane::tabRequested, this,
             [this, pane](QWidget* page, const QString& name) { showToolTab(pane, page, name); });
     m_tabs->setCurrentIndex(index);

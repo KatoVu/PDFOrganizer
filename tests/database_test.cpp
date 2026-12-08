@@ -10,6 +10,7 @@
 #include "models/pdfmodel.h"
 #include "utils/paperids.h"
 #include "utils/searchfilterproxy.h"
+#include "utils/mentions.h"
 #include "utils/shortcuts.h"
 
 #include <QGuiApplication>
@@ -285,6 +286,21 @@ int main(int argc, char** argv)
         check(!QSettings().contains(QStringLiteral("shortcuts/tool.pen")), "a key set back to its default is forgotten");
         Shortcuts::apply({{QStringLiteral("tool.pen"), QKeySequence()}});
         check(keyOf("tool.pen").isEmpty(), "an action can have no key");
+    }
+
+    // ── @mentions in comments ──────────────────────────────────────────────
+    {
+        check(Mentions::slugFor(QStringLiteral("Attention Is All You Need.pdf")) == QLatin1String("Attention-Is-All-You-Need"),
+              "a paper's slug is its file name with dashes for spaces");
+        check(Mentions::slugFor(QStringLiteral(" BERT: pre-training (2019).PDF")) == QLatin1String("BERT-pre-training-2019"),
+              "punctuation in a file name collapses to one dash");
+        const QHash<QString, QString> papers{{QStringLiteral("attention-is-all-you-need"), QStringLiteral("/p/a b.pdf")}};
+        const QString html = Mentions::html(QStringLiteral("See @Attention-Is-All-You-Need. And @nobody, a@b <x>"), papers);
+        check(html.contains(QLatin1String("<a href=\"paper:%2Fp%2Fa%20b.pdf\"")), "a known paper becomes a link to its file");
+        check(html.contains(QLatin1String("@Attention-Is-All-You-Need</a>. And")), "the full stop after a mention stays text");
+        check(html.contains(QLatin1String("@nobody,")) && !html.contains(QLatin1String("paper:nobody")),
+              "an unknown name stays plain text");
+        check(html.contains(QLatin1String("a@b &lt;x&gt;")), "an e-mail address is not a mention, and text is escaped");
     }
 
     out << (g_failures ? "FAILED" : "passed") << Qt::endl;

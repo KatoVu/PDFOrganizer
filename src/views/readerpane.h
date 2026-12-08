@@ -50,10 +50,15 @@ public:
     void addSurface(QWidget* widget, SurfaceKind kind, ReaderStyle::Icon icon, const QString& name,
                     const QString& shortcutId = {});
     void showSurface(QWidget* widget);
+    bool surfaceVisible(QWidget* widget) const;
+    /// The area over the page where floating cards go.
+    QWidget* overlayHost() const { return m_center; }
     void toggleSurface(QWidget* widget);
     void addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler);
     void addPopoverWidget(PopoverSlot slot, QWidget* widget);
     void hidePopover();
+    /// Esc asks these first, most recent last; one that returns true has used the key.
+    void addEscapeHandler(std::function<bool()> handler) { m_escapeHandlers << std::move(handler); }
     /// Space in the title strip for presence avatars and similar.
     QHBoxLayout* stripExtras() const { return m_stripExtras; }
 
@@ -78,6 +83,8 @@ signals:
     void libraryRequested();
     /// A Tab surface wants showing; the window gives it a tab titled @p name.
     void tabRequested(QWidget* page, const QString& name);
+    /// Another paper, named in a comment, wants opening.
+    void paperRequested(const QString& path);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -146,6 +153,7 @@ private:
     QSplitter*    m_splitter = nullptr;
     QTabWidget*   m_leftDrawer = nullptr;
     QWidget*      m_center = nullptr;
+    QList<std::function<bool()>> m_escapeHandlers;
     QStackedWidget* m_centerStack = nullptr;
     QLabel*       m_errorLabel = nullptr;
 
