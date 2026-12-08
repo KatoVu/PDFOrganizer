@@ -54,7 +54,7 @@ int main(int argc, char** argv)
     QTemporaryDir dir;
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
-    QCoreApplication::setOrganizationName(QStringLiteral("PDFOrganizerTest"));
+    QCoreApplication::setOrganizationName(QStringLiteral("ScholiaTest"));
     DatabaseManager db;
     if (!db.open(dir.filePath(QStringLiteral("test.db")))) {
         out << "cannot open database" << Qt::endl;

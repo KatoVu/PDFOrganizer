@@ -100,15 +100,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stage = "dist/PDFOrganizer"
+          $stage = "dist/Scholia"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item build/Release/PDFOrganizer.exe $stage/
+          Copy-Item build/Release/Scholia.exe $stage/
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" `
             --release --no-translations --compiler-runtime `
-            "$stage/PDFOrganizer.exe"
+            "$stage/Scholia.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # shortcut: copies from before the rename relaunch PDFOrganizer.exe after updating; drop this a release or two later.
+          Copy-Item "$stage/Scholia.exe" "$stage/PDFOrganizer.exe"
           Compress-Archive -Path "$stage/*" `
-            -DestinationPath "PDFOrganizer-${{ steps.version.outputs.version }}-windows-x64.zip"
+            -DestinationPath "Scholia-${{ steps.version.outputs.version }}-windows-x64.zip"
 
       - name: Package (Linux AppImage)
         if: runner.os == 'Linux'
@@ -116,11 +118,11 @@ jobs:
           set -euo pipefail
           mkdir -p pkg
 
-          # Registers PDFOrganizer as a PDF viewer (MimeType=application/pdf) once the AppImage is integrated.
-          cp resources/linux/PDFOrganizer.desktop pkg/PDFOrganizer.desktop
+          # Registers Scholia as a PDF viewer (MimeType=application/pdf) once the AppImage is integrated.
+          cp resources/linux/Scholia.desktop pkg/Scholia.desktop
 
           # linuxdeploy insists on an icon; use the real app icon.
-          cp assets/icon.png pkg/PDFOrganizer.png
+          cp assets/icon.png pkg/Scholia.png
 
           # Drop the other sqldrivers plugins so linuxdeploy-plugin-qt doesn't try (and fail) to pull in
           # their backing client libs, e.g. libmimerapi.so for Mimer SQL.
@@ -135,12 +137,12 @@ jobs:
           # No FUSE on the runners, so let the AppImages self-extract instead.
           export APPIMAGE_EXTRACT_AND_RUN=1
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
-          export OUTPUT="PDFOrganizer-${{ steps.version.outputs.version }}-linux-x86_64.AppImage"
+          export OUTPUT="Scholia-${{ steps.version.outputs.version }}-linux-x86_64.AppImage"
           ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
-            --executable build/PDFOrganizer \
-            --desktop-file pkg/PDFOrganizer.desktop \
-            --icon-file pkg/PDFOrganizer.png \
+            --executable build/Scholia \
+            --desktop-file pkg/Scholia.desktop \
+            --icon-file pkg/Scholia.png \
             --plugin qt \
             --output appimage
 
@@ -148,24 +150,24 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          "$QT_ROOT_DIR/bin/macdeployqt" build/PDFOrganizer.app -always-overwrite
+          "$QT_ROOT_DIR/bin/macdeployqt" build/Scholia.app -always-overwrite
           # Ad-hoc signature: not notarized, but keeps the bundle launchable
           # after the deploy tool rewrites the embedded frameworks.
-          codesign --force --deep --sign - build/PDFOrganizer.app
+          codesign --force --deep --sign - build/Scholia.app
           hdiutil create \
-            -volname PDFOrganizer \
-            -srcfolder build/PDFOrganizer.app \
+            -volname Scholia \
+            -srcfolder build/Scholia.app \
             -ov -format UDZO \
-            "PDFOrganizer-${{ steps.version.outputs.version }}-macos-universal.dmg"
+            "Scholia-${{ steps.version.outputs.version }}-macos-universal.dmg"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PDFOrganizer-${{ matrix.asset }}
+          name: Scholia-${{ matrix.asset }}
           path: |
-            PDFOrganizer-*.zip
-            PDFOrganizer-*.AppImage
-            PDFOrganizer-*.dmg
+            Scholia-*.zip
+            Scholia-*.AppImage
+            Scholia-*.dmg
           if-no-files-found: error
           retention-days: 7
 

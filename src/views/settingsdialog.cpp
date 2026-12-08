@@ -215,10 +215,10 @@ void SettingsDialog::showAiProvider()
                                                                       : QStringLiteral("aistudio.google.com");
     m_aiIntro->setText(web ? QStringLiteral("Ask AI, Explain and the notes it writes use Gemini at gemini.google.com, in "
                                             "a hidden browser on this computer. There is no API key, and nothing goes "
-                                            "through the PDF Organizer server.")
+                                            "through the Scholia server.")
                            : QStringLiteral("Ask AI, Explain and the notes it writes go from this computer straight to "
                                             "%1 with your own API key (get one at %2), billed to your account. "
-                                            "Nothing goes through the PDF Organizer server. Pictures of boxed areas "
+                                            "Nothing goes through the Scholia server. Pictures of boxed areas "
                                             "are sent too.")
                                  .arg(name, where));
 }

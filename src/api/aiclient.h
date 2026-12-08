@@ -17,7 +17,7 @@ class QProcess;
 /// website in a browser signed in to the reader's Google account: a Python helper
 /// shipped inside the app (webchat.bridge) drives it with Playwright, one tab per
 /// conversation. Or through the Gemini, OpenAI or Anthropic API with the reader's
-/// own key. The PDF Organizer server is never part of it.
+/// own key. The Scholia server is never part of it.
 class AiClient : public QObject
 {
     Q_OBJECT

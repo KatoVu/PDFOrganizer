@@ -1,4 +1,4 @@
-"""``python -m webchat.bridge``: how the PDF Organizer reader asks a chat site.
+"""``python -m webchat.bridge``: how the Scholia reader asks a chat site.
 
 The reader starts this once and keeps it running. It reads one JSON request per line on stdin
 and writes one JSON answer per line on stdout, matched by ``id``:

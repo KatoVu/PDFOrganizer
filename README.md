@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="PDF Organizer" width="128" />
+<img src="assets/icon.png" alt="Scholia" width="128" />
 
-# PDF Organizer
+# Scholia
 
-### Your team's papers, in one place — tagged, discussed, and always in sync.
+### Read papers together: shared comments in the margins, AI help, references, always in sync.
+
+*Formerly PDF Organizer. Your library, settings and sign-ins move over on first launch.*
 
 [![Qt 6](https://img.shields.io/badge/Qt-6.8%2B-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://isocpp.org/)
@@ -20,7 +22,7 @@
 </div>
 
 <div align="center">
-  <img src="assets/screenshot.png" alt="PDF Organizer — grid view with tags, group members and notes" width="100%" />
+  <img src="assets/screenshot.png" alt="Scholia — grid view with tags, group members and notes" width="100%" />
 </div>
 
 ---
@@ -34,8 +36,8 @@
 - PDFs open in the app's own reader: tabs per paper, outline and page
   thumbnails, search, smooth zoom that renders only the visible tiles, focus
   mode and full screen. The page and zoom you were at are saved as you read.
-- It also works as a plain PDF reader. Run `PDFOrganizer paper.pdf`, drop a PDF
-  on the window, use Ctrl+O, or choose PDF Organizer as your PDF viewer (the
+- It also works as a plain PDF reader. Run `Scholia paper.pdf`, drop a PDF
+  on the window, use Ctrl+O, or choose Scholia as your PDF viewer (the
   Linux desktop entry and the macOS app declare PDF). With nothing open it
   shows a start page with your recent papers. A second launch hands its files
   to the window that is already open.
@@ -65,7 +67,7 @@
   Press `?` for every shortcut; every one can be changed in Settings >
   Shortcuts, and tooltips show the current key.
 - Ask AI uses Gemini's website (gemini.google.com) in a browser on your own
-  computer: no API key, and the PDF Organizer server is not involved. One
+  computer: no API key, and the Scholia server is not involved. One
   hidden Chromium, Chrome or Edge (or Camoufox), driven by a small Python helper
   with Playwright, gives each conversation a tab of its own and closes once the
   last one is gone. Gemini answers signed out, but then it will not look at
@@ -112,7 +114,7 @@
 
 All local features (folders, tags, reading, marks, thumbnails, search) work
 without an account. You only need to sign in to share; marks made while signed
-out are shared when their folder joins a group. AI help needs no PDF Organizer
+out are shared when their folder joins a group. AI help needs no Scholia
 account, only [uv](https://docs.astral.sh/uv/) (or Python 3.12 with
 `playwright`) to run the browser helper; paper details and citations need a group, because they go
 through the server.
@@ -129,7 +131,7 @@ git clone https://github.com/DragMaid/PDFOrganizer.git
 cd PDFOrganizer
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
-./build/PDFOrganizer
+./build/Scholia
 ```
 
 Requirements:

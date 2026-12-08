@@ -130,7 +130,7 @@ QString breakableText(const QString &text) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-  setWindowTitle(QStringLiteral("PDF Organizer"));
+  setWindowTitle(QStringLiteral("Scholia"));
   setWindowIcon(QIcon(QStringLiteral(":/icons/app.png")));
   setMinimumSize(900, 600);
 
@@ -488,7 +488,7 @@ void MainWindow::checkForUpdates(bool manual) {
     if (manual)
       QMessageBox::information(
           this, QStringLiteral("Check for Updates"),
-          QStringLiteral("PDF Organizer %1 is the latest version.")
+          QStringLiteral("Scholia %1 is the latest version.")
               .arg(QCoreApplication::applicationVersion()));
     done();
   });
@@ -497,7 +497,7 @@ void MainWindow::checkForUpdates(bool manual) {
     QMessageBox box(this);
     box.setIcon(QMessageBox::Information);
     box.setWindowTitle(QStringLiteral("Update Available"));
-    box.setText(QStringLiteral("PDF Organizer %1 is available. You have %2.")
+    box.setText(QStringLiteral("Scholia %1 is available. You have %2.")
                     .arg(m_updater->latestVersion(),
                          QCoreApplication::applicationVersion()));
     box.setInformativeText(
@@ -522,7 +522,7 @@ void MainWindow::checkForUpdates(bool manual) {
     }
 
     auto *progress = new QProgressDialog(
-        QStringLiteral("Downloading PDF Organizer %1…")
+        QStringLiteral("Downloading Scholia %1…")
             .arg(m_updater->latestVersion()),
         QString(), 0, 0, this);
     progress->setWindowTitle(QStringLiteral("Updating"));
@@ -553,7 +553,7 @@ void MainWindow::checkForUpdates(bool manual) {
       done();
       const auto answer = QMessageBox::question(
           this, QStringLiteral("Update Installed"),
-          QStringLiteral("The update is installed. Restart PDF Organizer now?"),
+          QStringLiteral("The update is installed. Restart Scholia now?"),
           QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
       if (answer == QMessageBox::Yes) {
         Updater::requestRelaunch();
@@ -753,7 +753,7 @@ void MainWindow::updateTransferRow() {
   m_transferBar->setValue(m_transfer.done);
 
   // A minimised window should still be able to say how far along it is.
-  setWindowTitle(QStringLiteral("PDF Organizer  —  %1 %2/%3")
+  setWindowTitle(QStringLiteral("Scholia  —  %1 %2/%3")
                      .arg(m_transfer.phase)
                      .arg(m_transfer.done)
                      .arg(m_transfer.total));
@@ -2694,7 +2694,7 @@ void MainWindow::updateSyncIndicators() {
   if (groupId < 0 || !group.isValid()) {
     m_syncBanner->hide();
     if (!transferring)
-      setWindowTitle(QStringLiteral("PDF Organizer"));
+      setWindowTitle(QStringLiteral("Scholia"));
     return;
   }
 
@@ -2733,7 +2733,7 @@ void MainWindow::updateSyncIndicators() {
   // Marked in the title so a minimised window still says there is something
   // waiting.
   if (!transferring)
-    setWindowTitle(QStringLiteral("PDF Organizer  •"));
+    setWindowTitle(QStringLiteral("Scholia  •"));
 }
 
 void MainWindow::markSyncPending(int groupId) {

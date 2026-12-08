@@ -40,7 +40,7 @@ QNetworkRequest request(const QUrl& url)
 {
     QNetworkRequest req(url);
     // GitHub's API refuses requests without a User-Agent.
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("PDFOrganizer-Updater"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Scholia-Updater"));
     return req;
 }
 
@@ -124,7 +124,7 @@ bool Updater::canSelfInstall() const
 void Updater::downloadAndInstall()
 {
     if (!canSelfInstall()) {
-        emit failed(QStringLiteral("This copy of PDFOrganizer cannot update itself."));
+        emit failed(QStringLiteral("This copy of Scholia cannot update itself."));
         return;
     }
     QNetworkReply* reply = m_nam.get(request(m_sumsUrl));
@@ -146,7 +146,7 @@ void Updater::downloadAndInstall()
 void Updater::downloadAsset(const QByteArray& expectedSha)
 {
     auto file = std::make_shared<QTemporaryFile>(QDir::tempPath()
-                                                 + QStringLiteral("/pdforganizer-update-XXXXXX"));
+                                                 + QStringLiteral("/scholia-update-XXXXXX"));
     if (!file->open()) {
         emit failed(QStringLiteral("Cannot create a temporary file for the download."));
         return;

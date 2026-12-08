@@ -9,12 +9,41 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 #include "mainwindow.h"
 #include "utils/updater.h"
 #include "views/readerwindow.h"
 
 namespace {
+
+/// Moves the library, settings, keys and browser sign-in kept under the app's old name, PDFOrganizer.
+void moveFromOldName(QApplication& app)
+{
+    const auto places = [&app] {
+        QStringList paths;
+        for (const auto kind : {QStandardPaths::AppDataLocation, QStandardPaths::AppLocalDataLocation,
+                                QStandardPaths::CacheLocation})
+            paths << QStandardPaths::writableLocation(kind);
+        paths << QSettings(QSettings::IniFormat, QSettings::UserScope, app.organizationName(), app.applicationName())
+                     .fileName();
+        return paths;
+    };
+    const QStringList now = places();
+    const QString name = app.applicationName();
+    const QString organization = app.organizationName();
+    app.setApplicationName(QStringLiteral("PDFOrganizer"));
+    app.setOrganizationName(QStringLiteral("PDFOrganizer"));
+    const QStringList before = places();
+    app.setApplicationName(name);
+    app.setOrganizationName(organization);
+    for (int i = 0; i < now.size(); ++i) {
+        if (before[i] == now[i] || !QFileInfo::exists(before[i]) || QFileInfo::exists(now[i]))
+            continue;
+        QDir().mkpath(QFileInfo(now[i]).absolutePath());
+        QDir().rename(before[i], now[i]);
+    }
+}
 
 struct Launch
 {
@@ -91,9 +120,9 @@ private:
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
-    app.setApplicationName   (QStringLiteral("PDFOrganizer"));
-    app.setOrganizationName  (QStringLiteral("PDFOrganizer"));
-    app.setOrganizationDomain(QStringLiteral("pdforganizer.app"));
+    app.setApplicationName   (QStringLiteral("Scholia"));
+    app.setOrganizationName  (QStringLiteral("Scholia"));
+    app.setOrganizationDomain(QStringLiteral("scholia.app"));
     app.setApplicationVersion(QStringLiteral(PDFORG_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.png")));
 
@@ -116,6 +145,7 @@ int main(int argc, char* argv[])
             return 0;
         }
     }
+    moveFromOldName(app);
     QLocalServer::removeServer(key);
     QLocalServer server;
     server.listen(key);
