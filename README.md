@@ -51,6 +51,12 @@
   edit or delete one. Type `@` in a comment to name another paper in the group;
   the mention becomes a link that opens it. Comments, notes and AI answers are
   Markdown, with LaTeX math between `$…$` or `$$…$$` drawn by MicroTeX.
+  Attach pictures (PNG, JPEG or GIF, up to 10 MB) to a comment with Picture…;
+  they are stored on the server for the group.
+- The area tool (`R`) boxes part of a page, such as a figure, table or
+  equation. Comment on it, highlight it, copy it as a picture, or ask AI about
+  it: the thread shows a screenshot of the box, drawn from the PDF on each
+  computer, with the text inside it for search.
 - Bookmark pages with Ctrl+B. The left drawer has the contents, page
   thumbnails and your bookmarks.
 - The reader shows who else in the group has the same paper open.
@@ -71,7 +77,9 @@
   every conversation about the paper. They last while the paper is open:
   closing it asks first, then removes them. Leave an answer, or a summary
   Gemini drafts and you edit, as a comment on the passage, or add it to the
-  paper's summary. Either is marked as written by AI.
+  paper's summary. Either is marked as written by AI. Asking about a boxed
+  area sends Gemini its screenshot; signed out, Gemini will not take pictures,
+  so it gets the text inside the box and the conversation says so.
 - Paper details looks the paper up on OpenAlex (Semantic Scholar as fallback)
   by the DOI or arXiv id it prints. Cite copies a passage with an author-year
   citation and shows it beside the passage, with the full reference and BibTeX
@@ -201,7 +209,7 @@ In the reader (`?` or `F1` shows them all; Settings > Shortcuts changes any of t
 
 | Shortcut | Action |
 |---|---|
-| `V` `H` `U` `N` `P` `E` | Select, highlight, underline, note, pen, eraser |
+| `V` `H` `U` `N` `R` `P` `E` | Select, highlight, underline, note, area, pen, eraser |
 | `1` – `5` | Mark in yellow, red, green, blue or purple |
 | `C` | Comment on the selected text or mark |
 | `Ctrl+B` | Bookmark this page |

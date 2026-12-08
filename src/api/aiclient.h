@@ -42,6 +42,7 @@ public:
         QString followUp;
         bool    openingHasPaper = false;
         bool    followUpHasPaper = false;
+        QStringList images;   ///< image files attached to the question
     };
 
     using Done = std::function<void(const QString& answer)>;
@@ -65,10 +66,12 @@ public:
     static constexpr int kParallel = 3;
 
     /// Each call names the @p chat it belongs to: one conversation, one Gemini tab.
-    void explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed);
+    /// @p images go along when Gemini takes them; imagesBlocked() says when it does not.
+    void explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed,
+                 const QStringList& images = {});
     /// Answer the last of @p turns, from the whole paper or, given a @p passage, from it and @p text around it.
     void chat(const QString& chat, const QList<Turn>& turns, const QString& text, const QString& passage,
-              Done done, Failed failed);
+              Done done, Failed failed, const QStringList& images = {});
     /// A note for the paper's other readers from what @p turns found out.
     void note(const QString& chat, const QList<Turn>& turns, const QString& passage, Done done, Failed failed);
     /// Close the tab of a conversation the reader cleared or closed.
@@ -87,6 +90,8 @@ signals:
     void signedInChanged();
     /// A queued question in @p chat went to Gemini.
     void started(const QString& chat);
+    /// Gemini would not take the images sent in @p chat (signed out), so it answered without them.
+    void imagesBlocked(const QString& chat);
 
 private:
     struct Waiting

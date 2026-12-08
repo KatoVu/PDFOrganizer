@@ -14,7 +14,10 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPdfDocument>
+#include <QDir>
+#include <QPixmap>
 #include <QPlainTextEdit>
+#include <QStandardPaths>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -184,13 +187,20 @@ AskPanel::AskPanel(ReaderPane* pane, AnnotationStore* store, DatabaseManager* db
                      QStringLiteral("reader.ask"));
     pane->addPopoverAction(ReaderPane::ExplainSlot, tr("Explain"), [this] {
         PageView* view = m_pane->view();
-        explain(view->selectedText(), view->selectionPage(), view->selectionShapes());
+        explain(view->selectedText(), view->selectionPage(), view->selectionShapes(), areaImage());
         view->clearSelection();
     });
     pane->addPopoverAction(ReaderPane::AskSlot, tr("Ask AI"), [this] {
         PageView* view = m_pane->view();
-        askAbout(view->selectedText(), view->selectionPage(), view->selectionShapes());
+        askAbout(view->selectedText(), view->selectionPage(), view->selectionShapes(), areaImage());
         view->clearSelection();
+    });
+    connect(AiClient::instance(), &AiClient::imagesBlocked, this, [this](const QString& chat) {
+        if (Thread* t = thread(chat)) {
+            t->notice = tr("Gemini would not take the picture while signed out, so it answered from the text inside "
+                           "the box. Sign in to Gemini under Settings, AI, to send pictures.");
+            changed(chat);
+        }
     });
     pane->addCloseWarning([this] {
         const int open = openConversations();
@@ -223,15 +233,36 @@ AskPanel::Thread* AskPanel::thread(const QString& id)
     return nullptr;
 }
 
-QString AskPanel::newThread(int page, const QList<QPolygonF>& shapes, const QString& quote)
+QString AskPanel::newThread(int page, const QList<QPolygonF>& shapes, const QString& quote, const QImage& image)
 {
     Thread thread;
     thread.id = newId();
     thread.page = page;
     thread.shapes = shapes;
     thread.quote = quote.left(5000);
+    thread.image = image;
     m_threads << thread;
     return thread.id;
+}
+
+QStringList AskPanel::images(const Thread& thread) const
+{
+    // Sent with the conversation's first question; the tab keeps it after that.
+    if (thread.image.isNull() || !thread.entries.isEmpty())
+        return {};
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/webchat/uploads");
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/area-page%1-%2.png").arg(thread.page + 1).arg(thread.id.left(8));
+    return thread.image.save(path, "PNG") ? QStringList{path} : QStringList{};
+}
+
+QString AskPanel::passage(const Thread& thread) const
+{
+    if (thread.image.isNull())
+        return thread.quote;
+    const QString about = tr("The attached picture is an area of page %1 the reader boxed.").arg(thread.page + 1);
+    return thread.quote.isEmpty() ? about + tr(" It has no text layer.")
+                                  : about + tr(" The text inside it reads:\n\n") + thread.quote;
 }
 
 void AskPanel::signIn()
@@ -332,7 +363,9 @@ void AskPanel::refreshState()
         m_removeButton->hide();
         return;
     }
-    m_title->setText(shown->page < 0 ? tr("The whole paper") : tr("Passage on page %1").arg(shown->page + 1));
+    m_title->setText(shown->page < 0          ? tr("The whole paper")
+                     : shown->image.isNull() ? tr("Passage on page %1").arg(shown->page + 1)
+                                             : tr("Area on page %1").arg(shown->page + 1));
     m_removeButton->setText(shown->page < 0 ? tr("Clear") : tr("Remove"));
     m_removeButton->setToolTip(shown->page < 0 ? tr("Forget this conversation and start over")
                                                : tr("Forget this conversation and take its mark off the page"));
@@ -452,8 +485,16 @@ QWidget* AskPanel::threadCard(const Thread& t)
         top->addWidget(close);
     }
     layout->addLayout(top);
-    if (!t.quote.isEmpty())
+    if (!t.image.isNull()) {
+        auto* picture = new QLabel(card);
+        const qreal dpr = devicePixelRatioF();
+        QPixmap thumb = QPixmap::fromImage(t.image.scaled(QSize(240, 80) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        thumb.setDevicePixelRatio(dpr);
+        picture->setPixmap(thumb);
+        layout->addWidget(picture);
+    } else if (!t.quote.isEmpty()) {
         layout->addWidget(label(QStringLiteral("“%1”").arg(clip(t.quote, 140)), QStringLiteral("askCardQuote"), card));
+    }
     QString last = t.asking;
     for (auto it = t.entries.crbegin(); last.isEmpty() && it != t.entries.crend(); ++it) {
         if (it->role == QLatin1String("user"))
@@ -471,7 +512,15 @@ QWidget* AskPanel::threadCard(const Thread& t)
 void AskPanel::buildThread(const Thread& t)
 {
     QWidget* parent = m_scroll->widget();
-    if (!t.quote.isEmpty()) {
+    if (!t.image.isNull()) {
+        auto* picture = new QLabel(parent);
+        const qreal dpr = devicePixelRatioF();
+        QPixmap shown = QPixmap::fromImage(t.image.scaled(QSize(280, 320) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        shown.setDevicePixelRatio(dpr);
+        picture->setPixmap(shown);
+        picture->setObjectName(QStringLiteral("threadArea"));
+        m_content->addWidget(picture);
+    } else if (!t.quote.isEmpty()) {
         auto* quote = label(QStringLiteral("“%1”").arg(clip(t.quote, 400)), QStringLiteral("threadQuote"), parent);
         quote->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_content->addWidget(quote);
@@ -513,6 +562,8 @@ void AskPanel::buildThread(const Thread& t)
         m_content->addWidget(bubble);
         m_content->addWidget(label(stateText(t), QStringLiteral("askBusy"), parent));
     }
+    if (!t.notice.isEmpty())
+        m_content->addWidget(label(t.notice, QStringLiteral("threadPending"), parent));
     if (!t.error.isEmpty())
         m_content->addWidget(label(t.error, QStringLiteral("askError"), parent));
     if (t.writingNote)
@@ -613,29 +664,40 @@ void AskPanel::addNoteDraft(const Thread& t)
     QTimer::singleShot(0, edit, [edit] { edit->setFocus(); });
 }
 
-void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF>& shapes)
+QImage AskPanel::areaImage() const
+{
+    PageView* view = m_pane->view();
+    if (!view->selectionIsArea() || view->selectionShapes().isEmpty())
+        return {};
+    return view->renderArea(view->selectionPage(), view->selectionShapes().first().boundingRect(), 1400);
+}
+
+void AskPanel::explain(const QString& selection, int page, const QList<QPolygonF>& shapes, const QImage& image)
 {
     m_pane->showSurface(this);
-    if (selection.trimmed().isEmpty() || AiClient::needsSignIn())
+    if ((selection.trimmed().isEmpty() && image.isNull()) || AiClient::needsSignIn())
         return;
     QString context;
     if (QPdfDocument* doc = m_pane->document(); doc && page >= 0 && page < doc->pageCount())
         context = doc->getAllText(page).text().left(20'000);
-    const QString id = newThread(page, shapes, selection);
+    const QString id = newThread(page, shapes, selection, image);
     open(id);
-    const QString passage = selection.left(5000);
-    send(id, tr("Explain this passage"), QStringLiteral("Explain this passage: “%1”").arg(passage), {},
-         [id, passage, context](auto done, auto failed) {
-             AiClient::instance()->explain(id, passage, context, done, failed);
+    const Thread& t = *thread(id);
+    const QString text = passage(t).left(6000);
+    const QStringList files = images(t);
+    send(id, image.isNull() ? tr("Explain this passage") : tr("Explain this area"),
+         QStringLiteral("Explain this passage: “%1”").arg(text), {},
+         [id, text, context, files](auto done, auto failed) {
+             AiClient::instance()->explain(id, text, context, done, failed, files);
          });
 }
 
-void AskPanel::askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes)
+void AskPanel::askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes, const QImage& image)
 {
     m_pane->showSurface(this);
-    if (selection.trimmed().isEmpty())
+    if (selection.trimmed().isEmpty() && image.isNull())
         return;
-    open(newThread(page, shapes, selection));
+    open(newThread(page, shapes, selection, image));
     m_input->setFocus();
 }
 
@@ -654,9 +716,10 @@ void AskPanel::ask(const QString& question)
         QString around;
         if (QPdfDocument* doc = m_pane->document(); doc && t->page < doc->pageCount())
             around = doc->getAllText(t->page).text().left(20'000);
-        send(id, question, question, question, [id, sent, around, quote = t->quote](auto done, auto failed) {
-            AiClient::instance()->chat(id, sent, around, quote, done, failed);
-        });
+        send(id, question, question, question,
+             [id, sent, around, quote = passage(*t), files = images(*t)](auto done, auto failed) {
+                 AiClient::instance()->chat(id, sent, around, quote, done, failed, files);
+             });
         return;
     }
     QPointer<AskPanel> self(this);
@@ -779,7 +842,7 @@ QString AskPanel::leaveComment(const Thread& thread, const QString& text, const 
     note.ai = true;
     note.body = (asked.isEmpty() ? text : tr("**Asked:** %1").arg(asked) + QStringLiteral("\n\n") + text).left(19'000);
     if (thread.page >= 0 && !thread.shapes.isEmpty()) {
-        note.kind = QStringLiteral("highlight");
+        note.kind = thread.image.isNull() ? QStringLiteral("highlight") : QStringLiteral("area");
         note.page = thread.page;
         note.geometry = thread.shapes;
         note.quote = thread.quote;

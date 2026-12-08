@@ -1,6 +1,7 @@
 #include "threadpanel.h"
 
 #include "controllers/annotationstore.h"
+#include "utils/imagestore.h"
 #include "utils/mentions.h"
 #include "views/readerstyle.h"
 #include "views/wraptext.h"
@@ -9,6 +10,7 @@
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QCompleter>
+#include <QFileDialog>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -66,6 +68,32 @@ QPushButton* actionButton(const QString& text, QWidget* parent)
     auto* button = new QPushButton(text, parent);
     button->setObjectName(QStringLiteral("threadAction"));
     button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+// Adds pictures to a comment as ![](image:…), the way Zotero lets a note hold an image.
+QPushButton* attachButton(QPlainTextEdit* edit, QWidget* parent)
+{
+    auto* button = actionButton(QObject::tr("Picture…"), parent);
+    button->setToolTip(QObject::tr("Attach a PNG, JPEG or GIF picture"));
+    QObject::connect(button, &QPushButton::clicked, edit, [edit] {
+        const QStringList files = QFileDialog::getOpenFileNames(edit, QObject::tr("Attach Pictures"), QString(),
+                                                                QObject::tr("Pictures (*.png *.jpg *.jpeg *.gif)"));
+        for (const QString& file : files) {
+            QString error;
+            const QString name = ImageStore::add(file, &error);
+            if (name.isEmpty()) {
+                QMessageBox::warning(edit, QObject::tr("Attach Picture"), error);
+                continue;
+            }
+            QTextCursor cursor = edit->textCursor();
+            if (cursor.positionInBlock() > 0)
+                cursor.insertText(QStringLiteral("\n"));
+            cursor.insertText(QStringLiteral("![](image:%1)\n").arg(name));
+            edit->setTextCursor(cursor);
+        }
+        edit->setFocus();
+    });
     return button;
 }
 
@@ -252,6 +280,7 @@ ThreadPanel::ThreadPanel(AnnotationStore* store, Mode mode, QWidget* parent)
     auto* post = new QPushButton(tr("Comment"), m_composer);
     post->setObjectName(QStringLiteral("threadPost"));
     post->setCursor(Qt::PointingHandCursor);
+    composerButtons->addWidget(attachButton(m_composerEdit, m_composer));
     composerButtons->addWidget(hint);
     composerButtons->addStretch();
     composerButtons->addWidget(cancel);
@@ -412,10 +441,33 @@ void ThreadPanel::focusThread(const QString& id, bool reply)
     });
 }
 
+QPixmap ThreadPanel::areaPixmap(int page, const QRectF& box) const
+{
+    if (!m_renderArea || box.isEmpty())
+        return {};
+    // As wide as the card allows, never taller than a third of a screen.
+    const qreal dpr = devicePixelRatioF();
+    int width = 280;
+    if (box.height() > 0 && box.width() > 0)
+        width = int(qMin<qreal>(width, 260 * box.width() / box.height() * 1.3));
+    QImage image = m_renderArea(page, box, int(qMax(40, width) * dpr));
+    if (image.isNull())
+        return {};
+    image.setDevicePixelRatio(dpr);
+    return QPixmap::fromImage(image);
+}
+
 void ThreadPanel::openComposer(const Anchor& anchor)
 {
     m_composerAnchor = anchor;
-    if (!anchor.quote.trimmed().isEmpty())
+    m_composerQuote->setPixmap({});
+    if (anchor.kind == QLatin1String("area") && !anchor.shapes.isEmpty()) {
+        const QPixmap area = areaPixmap(anchor.page, anchor.shapes.first().boundingRect());
+        if (!area.isNull())
+            m_composerQuote->setPixmap(area);
+        else
+            m_composerQuote->setText(tr("An area on page %1").arg(anchor.page + 1));
+    } else if (!anchor.quote.trimmed().isEmpty())
         m_composerQuote->setText(QStringLiteral("“%1”").arg(clip(anchor.quote, 220)));
     else if (anchor.page >= 0)
         m_composerQuote->setText(tr("Note on page %1").arg(anchor.page + 1));
@@ -638,6 +690,7 @@ QWidget* ThreadPanel::buildCard(const Annotation& root, const QList<Annotation>&
         });
         actions->addWidget(remove);
     }
+    actions->addWidget(attachButton(reply, card));
     actions->addStretch();
     auto* post = new QPushButton(first ? tr("Comment") : tr("Reply"), card);
     post->setObjectName(QStringLiteral("threadPost"));
@@ -716,7 +769,17 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
     }
     layout->addLayout(head);
 
-    if (isRoot && !entry.quote.trimmed().isEmpty()) {
+    const QPixmap area = isRoot && entry.kind == QLatin1String("area") && !entry.geometry.isEmpty()
+                             ? areaPixmap(entry.page, entry.geometry.first().boundingRect())
+                             : QPixmap();
+    if (!area.isNull()) {
+        auto* picture = new QLabel(box);
+        picture->setObjectName(QStringLiteral("threadArea"));
+        picture->setPixmap(area);
+        picture->setToolTip(entry.quote.isEmpty() ? QString() : clip(entry.quote, 400));
+        picture->installEventFilter(this);
+        layout->addWidget(picture);
+    } else if (isRoot && !entry.quote.trimmed().isEmpty()) {
         const QColor tint = colorOf(entry);
         auto* quote = new QLabel(clip(entry.quote, 320), box);
         quote->setObjectName(QStringLiteral("threadQuote"));

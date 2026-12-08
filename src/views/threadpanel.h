@@ -1,5 +1,7 @@
 #pragma once
 #include <QHash>
+#include <QImage>
+#include <QPixmap>
 #include <QPolygonF>
 #include <QWidget>
 #include <functional>
@@ -56,6 +58,8 @@ public:
     QString focusedThread() const { return m_focused; }
     /// The papers an @mention can name.
     void setPapers(std::function<QList<PaperRef>()> papers);
+    /// Draws the part of a page an area comment is about: page, box as page fractions, width in pixels.
+    void setAreaRenderer(std::function<QImage(int, const QRectF&, int)> render) { m_renderArea = std::move(render); }
     /// Height that shows everything without scrolling, for the card beside a mark.
     int contentHeight(int width) const;
 
@@ -92,6 +96,8 @@ private:
     bool              m_focusReply = false;
     QHash<QString, QString> m_drafts;
     std::function<QList<PaperRef>()> m_paperSource;
+    std::function<QImage(int, const QRectF&, int)> m_renderArea;
+    QPixmap areaPixmap(int page, const QRectF& box) const;
     QList<PaperRef>         m_papers;
     QHash<QString, QString> m_pathsBySlug;
 

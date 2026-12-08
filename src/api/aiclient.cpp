@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -237,15 +238,20 @@ AiClient::Prompt AiClient::notePrompt(const QList<Turn>& turns, const QString& p
     return prompt;
 }
 
-void AiClient::explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed)
+void AiClient::explain(const QString& chat, const QString& passage, const QString& context, Done done, Failed failed,
+                       const QStringList& images)
 {
-    ask(chat, explainPrompt(passage, context), std::move(done), std::move(failed));
+    Prompt prompt = explainPrompt(passage, context);
+    prompt.images = images;
+    ask(chat, prompt, std::move(done), std::move(failed));
 }
 
 void AiClient::chat(const QString& chat, const QList<Turn>& turns, const QString& text, const QString& passage,
-                    Done done, Failed failed)
+                    Done done, Failed failed, const QStringList& images)
 {
-    ask(chat, chatPrompt(turns, text, passage, m_paperChats.contains(chat)), std::move(done), std::move(failed));
+    Prompt prompt = chatPrompt(turns, text, passage, m_paperChats.contains(chat));
+    prompt.images = images;
+    ask(chat, prompt, std::move(done), std::move(failed));
 }
 
 void AiClient::note(const QString& chat, const QList<Turn>& turns, const QString& passage, Done done, Failed failed)
@@ -280,11 +286,13 @@ void AiClient::ask(const QString& chat, const Prompt& prompt, Done done, Failed 
         failed(error);
         return;
     }
-    m_queue.append({{{QStringLiteral("op"), QStringLiteral("ask")},
-                     {QStringLiteral("chat"), chat},
-                     {QStringLiteral("opening"), prompt.opening},
-                     {QStringLiteral("followup"), prompt.followUp}},
-                    {chat, prompt, std::move(done), std::move(failed)}});
+    QJsonObject request{{QStringLiteral("op"), QStringLiteral("ask")},
+                        {QStringLiteral("chat"), chat},
+                        {QStringLiteral("opening"), prompt.opening},
+                        {QStringLiteral("followup"), prompt.followUp}};
+    if (!prompt.images.isEmpty())
+        request.insert(QStringLiteral("files"), QJsonArray::fromStringList(prompt.images));
+    m_queue.append({request, {chat, prompt, std::move(done), std::move(failed)}});
     pump();
 }
 
@@ -471,6 +479,8 @@ void AiClient::readAnswers()
         }
         if (!waiting.done)
             continue;
+        if (answer.value(QStringLiteral("files_blocked")).toBool())
+            emit imagesBlocked(waiting.chat);
         setFlag("ai/needsSignIn", false);
         if (waiting.chat.isEmpty())
             setFlag("ai/signedIn", true);

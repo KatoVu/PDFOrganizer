@@ -6,6 +6,7 @@
 #include "views/readerstyle.h"
 
 #include <QApplication>
+#include <QMimeData>
 #include <QClipboard>
 #include <QFileInfo>
 #include <QFrame>
@@ -215,7 +216,16 @@ ReaderPane::ReaderPane(const QString& filePath, DatabaseManager* db, QWidget* pa
     });
 
     addPopoverAction(CopySlot, tr("Copy"), [this] {
-        QApplication::clipboard()->setText(m_view->selectedText());
+        if (m_view->selectionIsArea() && !m_view->selectionShapes().isEmpty()) {
+            const QImage area = m_view->renderArea(m_view->selectionPage(),
+                                                   m_view->selectionShapes().first().boundingRect(), 1400);
+            auto* data = new QMimeData;
+            data->setImageData(area);
+            data->setText(m_view->selectedText());
+            QApplication::clipboard()->setMimeData(data);
+        } else {
+            QApplication::clipboard()->setText(m_view->selectedText());
+        }
         m_view->clearSelection();
     });
 
@@ -598,6 +608,8 @@ void ReaderPane::buildPill(QWidget* host)
         {PageView::Tool::Highlight, Icon::Highlight, tr("Highlight"), QStringLiteral("tool.highlight")},
         {PageView::Tool::Underline, Icon::Underline, tr("Underline"), QStringLiteral("tool.underline")},
         {PageView::Tool::Note, Icon::Note, tr("Pin a note"), QStringLiteral("tool.note")},
+        {PageView::Tool::Area, Icon::Area, tr("Comment on an area: drag a box round a figure, table or equation"),
+         QStringLiteral("tool.area")},
         {PageView::Tool::Pen, Icon::Pen, tr("Draw"), QStringLiteral("tool.pen")},
         {PageView::Tool::Eraser, Icon::Eraser, tr("Erase your drawings and marks"), QStringLiteral("tool.eraser")},
     };
@@ -900,6 +912,7 @@ void ReaderPane::installShortcuts()
     bind(QStringLiteral("tool.highlight"), [this] { setTool(PageView::Tool::Highlight); });
     bind(QStringLiteral("tool.underline"), [this] { setTool(PageView::Tool::Underline); });
     bind(QStringLiteral("tool.note"), [this] { setTool(PageView::Tool::Note); });
+    bind(QStringLiteral("tool.area"), [this] { setTool(PageView::Tool::Area); });
     bind(QStringLiteral("tool.pen"), [this] { setTool(PageView::Tool::Pen); });
     bind(QStringLiteral("tool.eraser"), [this] { setTool(PageView::Tool::Eraser); });
     for (int i = 0; i < ReaderStyle::markColors().size(); ++i) {
@@ -939,7 +952,8 @@ void ReaderPane::setTool(PageView::Tool tool)
     m_view->setTool(tool);
     m_view->clearSelection();
     const PageView::Tool order[] = {PageView::Tool::Select, PageView::Tool::Highlight, PageView::Tool::Underline,
-                                    PageView::Tool::Note, PageView::Tool::Pen, PageView::Tool::Eraser};
+                                    PageView::Tool::Note, PageView::Tool::Area, PageView::Tool::Pen,
+                                    PageView::Tool::Eraser};
     for (int i = 0; i < m_toolButtons.size(); ++i)
         m_toolButtons[i]->setChecked(order[i] == tool);
     bumpPill();

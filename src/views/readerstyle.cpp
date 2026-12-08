@@ -164,6 +164,14 @@ QPainterPath pathFor(Icon which)
         return p;
     case Icon::Bookmark:
         return polyline({{6.5, 3.5}, {17.5, 3.5}, {17.5, 20.5}, {12, 16}, {6.5, 20.5}}, true);
+    case Icon::Area:
+        // Crop corners round a picture: a screenshot of part of the page.
+        p.addPath(polyline({{4, 9}, {4, 4}, {9, 4}}));
+        p.addPath(polyline({{15, 4}, {20, 4}, {20, 9}}));
+        p.addPath(polyline({{20, 15}, {20, 20}, {15, 20}}));
+        p.addPath(polyline({{9, 20}, {4, 20}, {4, 15}}));
+        p.addPath(polyline({{8, 16}, {11, 12}, {13, 14}, {14.5, 12.5}, {16.5, 16}}));
+        return p;
     }
     return p;
 }
