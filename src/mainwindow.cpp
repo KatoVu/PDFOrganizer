@@ -32,6 +32,7 @@
 #include "views/annotationlayer.h"
 #include "views/askpanel.h"
 #include "views/paperpanel.h"
+#include "views/graphpanel.h"
 #include "views/readerpane.h"
 #include "views/readerwindow.h"
 #include "views/logindialog.h"
@@ -1056,6 +1057,7 @@ void MainWindow::onFileActivated(const QString &filePath) {
       new AnnotationLayer(pane, m_store, m_api, uuid);
       new AskPanel(pane, m_store, m_api, m_db, uuid);
       new PaperPanel(pane, m_store, m_api, m_db, uuid);
+      new GraphPanel(pane, m_store, m_api, m_db, uuid);
     });
     connect(m_reader, &ReaderWindow::currentPaneChanged, this,
             [this](ReaderPane *pane) {

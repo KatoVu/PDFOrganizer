@@ -306,3 +306,56 @@ QString ApiPaper::shortCitation() const
         who = surname(authors[0]) + QStringLiteral(" et al.");
     return year > 0 ? QStringLiteral("%1, %2").arg(who).arg(year) : who;
 }
+
+ApiGraphNode ApiGraphNode::fromJson(const QJsonObject& obj)
+{
+    ApiGraphNode node;
+    node.id           = obj.value(QStringLiteral("id")).toString();
+    node.doi          = obj.value(QStringLiteral("doi")).toString();
+    node.title        = obj.value(QStringLiteral("title")).toString();
+    node.year         = obj.value(QStringLiteral("year")).toInt();
+    node.firstAuthor  = obj.value(QStringLiteral("first_author")).toString();
+    node.citedByCount = obj.value(QStringLiteral("cited_by_count")).toInt();
+    node.fileId       = obj.value(QStringLiteral("file_id")).toInt(-1);
+    node.citedByGroup = obj.value(QStringLiteral("cited_by_group")).toInt();
+    return node;
+}
+
+QString ApiGraphNode::label() const
+{
+    QString who = surname(firstAuthor);
+    if (who.isEmpty())
+        who = title.section(QLatin1Char(' '), 0, 2);
+    return year > 0 ? QStringLiteral("%1 %2").arg(who).arg(year) : who;
+}
+
+QUrl ApiGraphNode::link() const
+{
+    if (!doi.isEmpty())
+        return QUrl(QStringLiteral("https://doi.org/") + doi);
+    if (id.startsWith(QLatin1String("s2:")))
+        return QUrl(QStringLiteral("https://www.semanticscholar.org/paper/") + id.mid(3));
+    return QUrl(QStringLiteral("https://openalex.org/") + id);
+}
+
+static QList<ApiGraphNode> graphNodes(const QJsonValue& value)
+{
+    QList<ApiGraphNode> nodes;
+    for (const QJsonValue& item : value.toArray())
+        nodes << ApiGraphNode::fromJson(item.toObject());
+    return nodes;
+}
+
+ApiGraph ApiGraph::fromJson(const QJsonObject& obj)
+{
+    return {ApiGraphNode::fromJson(obj.value(QStringLiteral("paper")).toObject()),
+            graphNodes(obj.value(QStringLiteral("references"))),
+            graphNodes(obj.value(QStringLiteral("cited_by")))};
+}
+
+ApiMissing ApiMissing::fromJson(const QJsonObject& obj)
+{
+    return {graphNodes(obj.value(QStringLiteral("papers"))),
+            obj.value(QStringLiteral("papers_considered")).toInt(),
+            obj.value(QStringLiteral("papers_total")).toInt()};
+}

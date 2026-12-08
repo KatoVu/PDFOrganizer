@@ -199,6 +199,11 @@ public:
     void exportReferences(int groupId, const QString& format, int fileId,
                           Handler<QString> onOk, ErrorHandler onError = {});
 
+    // ── Citation graph ────────────────────────────────────────────────────────
+    void paperGraph(int groupId, int fileId, Handler<ApiGraph> onOk, ErrorHandler onError = {});
+    /// Works the group's papers keep citing that the group doesn't have.
+    void missingPapers(int groupId, Handler<ApiMissing> onOk, ErrorHandler onError = {});
+
     /// Tell the group which file this user is reading; fileId -1 means none.
     /// Re-sent automatically after the socket reconnects.
     void setViewing(int groupId, int fileId);
