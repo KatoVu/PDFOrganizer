@@ -310,7 +310,7 @@ int main(int argc, char** argv)
 
     await("bob's edit is refused", [&](auto done) {
         bob.updateNote(
-            alicesNote.id, QStringLiteral("Bob was here"), alicesNote.version,
+            alicesNote.id, QStringLiteral("Bob was here"), {}, alicesNote.version,
             [&, done](const ApiNote&) {
                 check(false, "a non-author must not be able to edit");
                 done();
@@ -337,7 +337,7 @@ int main(int argc, char** argv)
     });
 
     await("alice edits her own note", [&](auto done) {
-        alice.updateNote(alicesNote.id, QStringLiteral("Check section 4."),
+        alice.updateNote(alicesNote.id, QStringLiteral("Check section 4."), {},
                          alicesNote.version, [&, done](const ApiNote& note) {
                              check(note.version == 2, "version was bumped");
                              check(note.body == QLatin1String("Check section 4."),
@@ -350,7 +350,7 @@ int main(int argc, char** argv)
         // alicesNote still carries version 1 — the state a second machine
         // would have.
         alice.updateNote(
-            alicesNote.id, QStringLiteral("From my other laptop"),
+            alicesNote.id, QStringLiteral("From my other laptop"), {},
             alicesNote.version,
             [&, done](const ApiNote&) {
                 check(false, "a stale write must not go through");

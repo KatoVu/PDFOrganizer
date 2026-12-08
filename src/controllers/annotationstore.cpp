@@ -96,6 +96,22 @@ void AnnotationStore::edit(const QString& clientId, const QString& body)
     sync(a.fileUuid);
 }
 
+void AnnotationStore::setColor(const QString& clientId, const QString& color)
+{
+    Annotation a = get(clientId);
+    if (!a.isValid() || a.color == color || !canEdit(a))
+        return;
+    a.color = color;
+    a.updatedAt = QDateTime::currentDateTimeUtc();
+    if (a.sync == Annotation::Sync::Synced)
+        a.sync = Annotation::Sync::Update;
+    else if (a.sync == Annotation::Sync::Rejected)
+        a.sync = Annotation::Sync::Create;
+    m_db->saveAnnotation(a);
+    emit changed(a.fileUuid);
+    sync(a.fileUuid);
+}
+
 void AnnotationStore::remove(const QString& clientId)
 {
     Annotation a = get(clientId);
@@ -325,7 +341,7 @@ void AnnotationStore::pushNext(const QString& fileUuid, Target target, QStringLi
     }
     case Annotation::Sync::Update:
         m_api->updateNote(
-            a.serverId, a.body, a.version,
+            a.serverId, a.body, a.color, a.version,
             [this, fileUuid, a, next](const ApiNote& note) {
                 landed(fileUuid, a, note);
                 next();

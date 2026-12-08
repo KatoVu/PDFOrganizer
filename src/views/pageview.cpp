@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPdfDocument>
 #include <QPdfDocumentRenderOptions>
 #include <QPdfLinkModel>
@@ -19,7 +20,7 @@
 #include <cmath>
 
 namespace {
-constexpr qreal kMargin = 28;
+constexpr qreal kMargin = 36;
 constexpr qreal kSpacing = 14;
 constexpr qreal kMinZoom = 0.25;
 constexpr qreal kMaxZoom = 6.0;
@@ -584,13 +585,64 @@ QRectF PageView::markBounds(const PageMark& mark, const QRectF& rect) const
             bounds |= QRectF(fromFraction(rect, f), QSizeF(0.01, 0.01));
     }
     if (mark.kind == QLatin1String("note"))
-        bounds = QRectF(bounds.topLeft() - QPointF(8, 8), QSizeF(16, 16));
+        bounds = QRectF(bounds.topLeft() - QPointF(12, 12), QSizeF(26, 24));
     return bounds;
 }
 
-QPointF PageView::threadPip(const PageMark& mark, const QRectF& rect) const
+QHash<QString, QRectF> PageView::threadMarkers(int page, const QRectF& rect) const
 {
-    return QPointF(rect.right() + 12, markBounds(mark, rect).top() + 6);
+    QList<QPair<qreal, QString>> tops;
+    for (const PageMark& mark : m_marks) {
+        if (mark.page == page && mark.hasThread && mark.kind != QLatin1String("note"))
+            tops.append({markBounds(mark, rect).top(), mark.id});
+    }
+    std::sort(tops.begin(), tops.end());
+    QHash<QString, QRectF> markers;
+    qreal next = -1e9;
+    for (const auto& [top, id] : std::as_const(tops)) {
+        const qreal y = qMax(top - 2, next);
+        markers.insert(id, QRectF(rect.right() + 7, y, 24, 22));
+        next = y + 26;
+    }
+    return markers;
+}
+
+void PageView::paintBubble(QPainter& painter, const QRectF& box, const PageMark& mark, bool loud) const
+{
+    QPainterPath bubble;
+    const QRectF body = box.adjusted(0, 0, 0, -5);
+    bubble.addRoundedRect(body, 6, 6);
+    QPainterPath tail;
+    tail.addPolygon(QPolygonF{{body.left() + 5, body.bottom() - 2}, {body.left() + 5, box.bottom()},
+                              {body.left() + 12, body.bottom() - 2}});
+    bubble = bubble.united(tail);
+
+    QColor fill = mark.color;
+    fill.setAlpha(loud ? 255 : 170);
+    painter.save();
+    if (loud) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 60));
+        painter.drawPath(bubble.translated(0, 1.5));
+    }
+    painter.setPen(QPen(mark.color.darker(loud ? 150 : 125), 1));
+    painter.setBrush(fill);
+    painter.drawPath(bubble);
+    const QColor ink(0x1e, 0x20, 0x24, loud ? 235 : 190);
+    if (mark.comments > 1) {
+        QFont font = painter.font();
+        font.setPixelSize(11);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.setPen(ink);
+        painter.drawText(body, Qt::AlignCenter, mark.comments > 99 ? QStringLiteral("99") : QString::number(mark.comments));
+    } else {
+        painter.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap));
+        const QPointF c = body.center();
+        painter.drawLine(QPointF(c.x() - 5.5, c.y() - 2.5), QPointF(c.x() + 5.5, c.y() - 2.5));
+        painter.drawLine(QPointF(c.x() - 5.5, c.y() + 2.5), QPointF(c.x() + 2, c.y() + 2.5));
+    }
+    painter.restore();
 }
 
 void PageView::paintMarks(QPainter& painter, int page, const QRectF& rect)
@@ -646,25 +698,14 @@ void PageView::paintMarks(QPainter& painter, int page, const QRectF& rect)
                 painter.drawPolyline(mapped);
             }
         } else if (mark.kind == QLatin1String("note")) {
-            const QRectF box = markBounds(mark, rect).adjusted(1, 2, -1, -2);
-            QColor fill = color;
-            fill.setAlpha(loud ? 255 : 70);
-            painter.setBrush(fill);
-            painter.setPen(QPen(color.darker(loud ? 150 : 110), 1.2));
-            painter.drawRoundedRect(box, 2.5, 2.5);
-            QPolygonF tail;
-            tail << QPointF(box.left() + 3, box.bottom()) << QPointF(box.left() + 3, box.bottom() + 3.5)
-                 << QPointF(box.left() + 7, box.bottom());
-            painter.drawPolyline(tail);
+            paintBubble(painter, markBounds(mark, rect), mark, true);
         }
+    }
 
-        if (mark.hasThread && mark.kind != QLatin1String("note")) {
-            QColor pip = mark.color;
-            pip.setAlpha(loud ? 255 : 170);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(pip);
-            painter.drawEllipse(threadPip(mark, rect), loud ? 4.5 : 3.5, loud ? 4.5 : 3.5);
-        }
+    const QHash<QString, QRectF> markers = threadMarkers(page, rect);
+    for (const PageMark& mark : std::as_const(m_marks)) {
+        if (const auto it = markers.constFind(mark.id); it != markers.cend())
+            paintBubble(painter, *it, mark, mark.mine || mark.id == m_focusedMark || mark.id == m_hoverMark);
     }
 }
 
@@ -675,7 +716,7 @@ QString PageView::markAt(QPoint pos) const
         const QRectF rect = pageRect(mark.page);
         if (rect.isEmpty())
             continue;
-        if (mark.hasThread && QLineF(threadPip(mark, rect), pos).length() <= 8)
+        if (mark.hasThread && threadMarkers(mark.page, rect).value(mark.id).adjusted(-3, -3, 3, 3).contains(pos))
             return mark.id;
         if (mark.kind == QLatin1String("note")) {
             if (markBounds(mark, rect).adjusted(-3, -3, 3, 3).contains(pos))

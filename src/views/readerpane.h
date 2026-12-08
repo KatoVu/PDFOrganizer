@@ -23,6 +23,7 @@ class QTabWidget;
 class QTimer;
 class QToolButton;
 class QTreeView;
+class QTreeWidget;
 
 /// One open paper: the page view, its drawers and the floating controls.
 class ReaderPane : public QWidget
@@ -51,12 +52,17 @@ public:
     void showSurface(QWidget* widget);
     void toggleSurface(QWidget* widget);
     void addPopoverAction(PopoverSlot slot, const QString& text, std::function<void()> handler);
+    void addPopoverWidget(PopoverSlot slot, QWidget* widget);
+    void hidePopover();
     /// Space in the title strip for presence avatars and similar.
     QHBoxLayout* stripExtras() const { return m_stripExtras; }
 
     /// Open the find bar on @p text and jump to its first hit.
     void search(const QString& text);
     void setTool(PageView::Tool tool);
+    /// The color new highlights, underlines, drawings and notes take.
+    QColor markColor() const { return m_markColor; }
+    void   setMarkColor(const QColor& color);
     void setFocusMode(bool on);
     bool focusMode() const { return m_focusMode; }
     /// A short message above the tool pill that fades by itself.
@@ -66,6 +72,7 @@ public:
 
 signals:
     void toolChanged(PageView::Tool tool);
+    void markColorChanged(const QColor& color);
     void focusModeChanged(bool on);
     void openFileRequested();
     void libraryRequested();
@@ -109,6 +116,10 @@ private:
     void updateZoomLabel();
     void updatePageLabel();
     void requestVisibleThumbnails();
+    QWidget* buildBookmarks();
+    void toggleBookmark();
+    void refreshBookmarks();
+    QString sectionTitle(int page) const;
     void restorePosition();
     void savePosition();
     void saveSplitter();
@@ -144,6 +155,11 @@ private:
     QListWidget*       m_thumbs = nullptr;
     QPdfPageRenderer*  m_thumbRenderer = nullptr;
     QSet<int>          m_thumbsRequested;
+    QTreeWidget*       m_bookmarkList = nullptr;
+    QStackedWidget*    m_bookmarkStack = nullptr;
+    QLabel*            m_bookmarkEmpty = nullptr;
+    QToolButton*       m_bookmarkButton = nullptr;
+    QSet<int>          m_bookmarked;
 
     QFrame*                 m_pill = nullptr;
     QGraphicsOpacityEffect* m_pillOpacity = nullptr;
@@ -151,6 +167,8 @@ private:
     QTimer*                 m_pillTimer = nullptr;
     QList<QToolButton*>     m_toolButtons;
     QToolButton*            m_zoomLabel = nullptr;
+    QToolButton*            m_colorButton = nullptr;
+    QColor                  m_markColor;
 
     QFrame*      m_popover = nullptr;
     QHBoxLayout* m_popoverLayout = nullptr;

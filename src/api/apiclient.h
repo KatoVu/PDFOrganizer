@@ -161,7 +161,7 @@ public:
     /// `knownVersion` is the version the UI last displayed. If the note moved
     /// on since, the call fails with ApiError::StaleNote rather than
     /// overwriting the newer text.
-    void updateNote (int noteId, const QString& body, int knownVersion,
+    void updateNote (int noteId, const QString& body, const QString& color, int knownVersion,
                      Handler<ApiNote> onOk, ErrorHandler onError = {});
     void deleteNote (int noteId, VoidHandler onOk, ErrorHandler onError = {});
     /// Create from a full payload (anchor, thread, client_id …) as the notes
