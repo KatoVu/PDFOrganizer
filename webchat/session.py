@@ -57,6 +57,7 @@ from .errors import (
     RateLimitedError,
     ResponseTimeoutError,
     SiteError,
+    UploadBlockedError,
     WebChatError,
 )
 from .paths import profile_dir, webchat_root
@@ -90,6 +91,8 @@ class Pending:
     replying: bool = False
     last_text: str | None = None
     stable: int = 0
+    # Files that were meant to go with the prompt but the site would not take.
+    files_blocked: bool = False
 
 
 # Polls a reply's text must hold still for before it counts as finished.
@@ -387,12 +390,16 @@ class WebChatSession:
         new_chat: bool = True,
         timeout: float = 300,
         page: Page | None = None,
+        files: list[str] | None = None,
     ) -> Pending:
         """Types ``prompt`` into a tab (the first, unless ``page`` says) and submits it.
 
+        ``files`` are attached first. If the site will not take them, the prompt goes without
+        them and the returned Pending says ``files_blocked``.
         Returns once it is sent, without waiting for the reply: ``check`` does that.
         """
         sent_at = time.monotonic()
+        blocked = False
 
         with self._on(page), self._converted():
             if new_chat:
@@ -404,10 +411,20 @@ class WebChatSession:
             if composer is None:
                 raise self._fail(ComposerNotFoundError, "The prompt box disappeared.")
 
+            if files:
+                try:
+                    self._attach(files)
+                except UploadBlockedError as error:
+                    self.log(f"{self.site.name} would not take the files: {error.message}")
+                    self.page.keyboard.press("Escape")
+                    blocked = True
+                composer = self._composer() or composer
+
             self._type(composer, prompt)
-            self._submit(composer)
+            self._submit(composer, wait=60 if files and not blocked else 5)
             now = time.monotonic()
             return Pending(
+                files_blocked=blocked,
                 page=self.page,
                 prompt=prompt,
                 new_chat=new_chat,
@@ -507,12 +524,43 @@ class WebChatSession:
         if not composer.inner_text().strip():
             raise self._fail(ComposerNotFoundError, "The prompt could not be typed into the box.")
 
-    def _submit(self, composer: Locator) -> None:
-        # The send button enables a beat after the editor registers the input.
+    def _attach(self, files: list[str]) -> None:
+        """Attaches ``files`` through the site's upload menu, or raises UploadBlockedError."""
+        menu = self._first_visible(self.site.upload_menu)
+        if menu is None:
+            raise UploadBlockedError("There is no upload button.", site=self.site.name)
+        menu.click()
+        try:
+            item = self._poll(lambda: self._first_visible(self.site.upload_item), timeout=5, interval=0.2)
+        except _Timeout:
+            item = None
+        if item is None or not item.is_enabled(timeout=1_000) or self._any_visible(self.site.upload_blocked):
+            raise UploadBlockedError("Uploads are turned off, most likely until you sign in.", site=self.site.name)
+        try:
+            with self.page.expect_file_chooser(timeout=10_000) as chooser:
+                item.click()
+            chooser.value.set_files(files)
+        except PlaywrightError as error:
+            raise UploadBlockedError(f"The file chooser did not open: {error}", site=self.site.name) from error
+
+        def settled() -> bool:
+            if self._any_visible(self.site.upload_blocked) or self._any_visible(self.site.error_banners):
+                raise UploadBlockedError("The site refused the file.", site=self.site.name)
+            return self._any_visible(self.site.attached)
+
+        try:
+            self._poll(settled, timeout=30, interval=0.5)
+        except _Timeout:
+            # No preview we recognise; the send button still waits for the upload to finish.
+            self.log("No attachment preview showed; sending anyway.")
+
+    def _submit(self, composer: Locator, wait: float = 5) -> None:
+        # The send button enables a beat after the editor registers the input, and only once
+        # any attached file has finished uploading.
         try:
             button = self._poll(
                 lambda: self._first_visible(self.site.send_button, enabled=True),
-                timeout=5,
+                timeout=wait,
                 interval=0.2,
             )
             assert button is not None

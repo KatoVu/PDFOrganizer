@@ -29,6 +29,12 @@ class ChatSite:
     logged_out: tuple[str, ...] = ()
     # Elements the site uses to show a failed reply.
     error_banners: tuple[str, ...] = ()
+    # Attaching a file: the button that opens the upload menu, the menu's item that opens the
+    # file chooser, what shows once a file is attached, and what says uploads are off.
+    upload_menu: tuple[str, ...] = ()
+    upload_item: tuple[str, ...] = ()
+    attached: tuple[str, ...] = ()
+    upload_blocked: tuple[str, ...] = ()
 
 
 SITES: dict[str, ChatSite] = {
@@ -42,6 +48,16 @@ SITES: dict[str, ChatSite] = {
         login_urls=("accounts.google.com", "/ServiceLogin", "/signin"),
         logged_out=("a[href*='ServiceLogin']", "a[aria-label='Sign in']"),
         error_banners=("model-response .error-message", "snack-bar-container"),
+        upload_menu=("button[aria-label='Upload & tools']", "button[aria-label*='upload' i]"),
+        upload_item=("[data-test-id='local-images-files-uploader-button']", "button:has-text('Upload files')"),
+        attached=(
+            "uploader-file-preview",
+            "[data-test-id*='file-preview']",
+            "[class*='file-preview']",
+            "img[data-test-id='image-preview']",
+        ),
+        # Signed out, "Upload files" is disabled and the menu offers a sign-in instead.
+        upload_blocked=("[data-test-id='sign-out-banner']", ".sign-out-banner"),
     ),
     "claude": ChatSite(
         name="Claude",

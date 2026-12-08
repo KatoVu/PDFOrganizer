@@ -1,4 +1,5 @@
 #include "annotationstore.h"
+#include "utils/imagestore.h"
 
 #include "api/apiclient.h"
 #include "database/databasemanager.h"
@@ -180,6 +181,7 @@ QString AnnotationStore::describe(const Step& step)
     const QString what = a.isReply()                            ? tr("reply")
         : a.kind == QLatin1String("ink")                        ? tr("drawing")
         : a.kind == QLatin1String("underline")                  ? tr("underline")
+        : a.kind == QLatin1String("area") && a.body.isEmpty()   ? tr("boxed area")
         : a.kind == QLatin1String("highlight") && a.body.isEmpty() ? tr("highlight")
                                                                 : tr("comment");
     switch (step.op) {
@@ -284,7 +286,7 @@ void AnnotationStore::finish(const QString& fileUuid)
         callback();
 }
 
-void AnnotationStore::pushNext(const QString& fileUuid, Target target, QStringList queue)
+void AnnotationStore::pushNext(const QString& fileUuid, Target target, QStringList queue, bool picturesSent)
 {
     if (queue.isEmpty()) {
         pull(fileUuid, target);
@@ -304,6 +306,15 @@ void AnnotationStore::pushNext(const QString& fileUuid, Target target, QStringLi
         rejected(a, error);
         next();
     };
+    if (a.sync != Annotation::Sync::Delete && !picturesSent) {
+        const QStringList pictures = ImageStore::refs(a.body);
+        if (!pictures.isEmpty()) {
+            ImageStore::instance()->upload(m_api, target.groupId, pictures, [this, fileUuid, target, queue, a] {
+                pushNext(fileUuid, target, QStringList{a.clientId} + queue, true);
+            }, failed);
+            return;
+        }
+    }
 
     switch (a.sync) {
     case Annotation::Sync::Create: {
@@ -414,6 +425,7 @@ void AnnotationStore::pull(const QString& fileUuid, Target target)
             for (const ApiNote& note : notes) {
                 store(fileUuid, note);
                 top = qMax(top, note.rev);
+                ImageStore::instance()->fetch(m_api, target.groupId, ImageStore::refs(note.body));
             }
             m_db->setAnnotationCursor(target.groupId, target.remoteFileId, top);
             finish(fileUuid);

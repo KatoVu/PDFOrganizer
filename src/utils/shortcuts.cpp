@@ -67,6 +67,7 @@ const QList<Shortcuts::Entry>& Shortcuts::entries()
             {QStringLiteral("tool.highlight"), tools, tr("Highlight"), QKeySequence(Qt::Key_H)},
             {QStringLiteral("tool.underline"), tools, tr("Underline"), QKeySequence(Qt::Key_U)},
             {QStringLiteral("tool.note"), tools, tr("Pin a note"), QKeySequence(Qt::Key_N)},
+            {QStringLiteral("tool.area"), tools, tr("Comment on an area"), QKeySequence(Qt::Key_R)},
             {QStringLiteral("tool.pen"), tools, tr("Draw"), QKeySequence(Qt::Key_P)},
             {QStringLiteral("tool.eraser"), tools, tr("Erase"), QKeySequence(Qt::Key_E)},
             {QStringLiteral("color.1"), tools, tr("Mark in yellow"), QKeySequence(Qt::Key_1)},

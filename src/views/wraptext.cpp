@@ -1,4 +1,5 @@
 #include "wraptext.h"
+#include "utils/imagestore.h"
 #include "utils/richtext.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -30,6 +31,8 @@ WrapText::WrapText(QWidget* parent)
     connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl& url) {
         if (url.scheme().startsWith(QLatin1String("http")))
             QDesktopServices::openUrl(url);
+        else if (url.scheme() == QLatin1String("image"))
+            QDesktopServices::openUrl(QUrl::fromLocalFile(ImageStore::path(url.path())));
         else
             emit linkActivated(url.toString());
     });
@@ -40,6 +43,11 @@ void WrapText::setRichText(const QString& text, const QHash<QString, QString>& p
     m_rich = text;
     m_slugs = pathsBySlug;
     m_hardBreaks = hardBreaks;
+    if (!m_isRich)
+        connect(ImageStore::instance(), &ImageStore::ready, this, [this](const QString& name) {
+            if (m_rich.contains(name))
+                renderRich();
+        });
     m_isRich = true;
     renderRich();
 }

@@ -211,6 +211,10 @@ public:
     /// but nobody has synced its contents yet.
     void downloadFile(int groupId, int fileId, const QString& localPath,
                       VoidHandler onOk, ErrorHandler onError = {});
+    /// A picture attached to a comment, named <sha256>.<ext> after its file.
+    void uploadImage(int groupId, const QString& localPath, VoidHandler onOk, ErrorHandler onError = {});
+    void downloadImage(int groupId, const QString& name, const QString& localPath,
+                       VoidHandler onOk, ErrorHandler onError = {});
 
     /// SHA-256 of a file's contents — the identity the backend keys files by.
     /// Returns an empty string if the file cannot be read.

@@ -1,6 +1,7 @@
 #include "richtext.h"
 
 #include <QCache>
+#include <QCoreApplication>
 #include <QColor>
 #include <QDir>
 #include <QDirIterator>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <memory>
 
+#include "imagestore.h"
 #include "latex.h"
 #include "platform/qt/graphic_qt.h"
 
@@ -31,6 +33,10 @@ static void initMicrotexResources()
 namespace {
 
 const QChar kOpen(0xE000);
+const qreal kPictureWidth = 260;
+// Qt's Markdown reader drops an image it cannot load, so pictures stand in as these too.
+const QChar kPictureOpen(0xE002);
+const QChar kPictureClose(0xE003);
 const QChar kClose(0xE001);
 
 // MicroTeX reads its fonts and tables from files, so they are unpacked once from the app.
@@ -142,6 +148,17 @@ QString scan(const QString& text, RichText::Split& out, const QHash<QString, QSt
                     i = end + 1;
                     continue;
                 }
+            }
+        }
+        if (c == QLatin1Char('!') && i + 1 < n && text[i + 1] == QLatin1Char('[')) {
+            static const QRegularExpression picture(
+                QStringLiteral("!\\[[^\\]\n]*\\]\\(image:([0-9a-f]{64}\\.(?:png|jpg|gif))\\)"));
+            const QRegularExpressionMatch found =
+                picture.match(text, i, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
+            if (found.hasMatch()) {
+                result += kPictureOpen + found.captured(1) + kPictureClose;
+                i = found.capturedEnd();
+                continue;
             }
         }
         if (c == QLatin1Char('@') && !pathsBySlug.isEmpty()
@@ -281,6 +298,35 @@ void render(QTextDocument* doc, const QString& text, const QFont& font, const QC
             cursor.mergeCharFormat(link);
         }
     }
+    // Attached pictures, at most kPictureWidth wide; a click on one opens it full size.
+    static const QRegularExpression pictureMark(QStringLiteral("\\x{E002}([0-9a-f.a-z]+)\\x{E003}"));
+    for (QTextCursor cursor = doc->find(pictureMark); !cursor.isNull(); cursor = doc->find(pictureMark, cursor)) {
+        const QString file = cursor.selectedText().mid(1).chopped(1);
+        const QImage picture(ImageStore::path(file));
+        if (picture.isNull()) {
+            QTextCharFormat waiting;
+            waiting.setForeground(QColor(0x8a, 0x8d, 0x95));
+            waiting.setFontItalic(true);
+            cursor.insertText(QCoreApplication::translate("RichText", "[picture, downloading]"), waiting);
+            continue;
+        }
+        const QString name = QStringLiteral("image:") + file;
+        QSizeF size = picture.size();
+        if (size.width() > kPictureWidth)
+            size *= kPictureWidth / size.width();
+        if (size.height() > kPictureWidth * 1.5)
+            size *= kPictureWidth * 1.5 / size.height();
+        doc->addResource(QTextDocument::ImageResource, QUrl(name), picture);
+        QTextImageFormat format;
+        format.setName(name);
+        format.setWidth(size.width());
+        format.setHeight(size.height());
+        format.setAnchor(true);
+        format.setAnchorHref(name);
+        format.setToolTip(QCoreApplication::translate("RichText", "Open the picture"));
+        cursor.insertImage(format);
+    }
+
     if (parts.math.isEmpty())
         return;
 

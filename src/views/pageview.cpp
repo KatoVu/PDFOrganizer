@@ -419,6 +419,23 @@ QList<QPolygonF> PageView::selectionShapes() const
     return shapes;
 }
 
+QImage PageView::renderArea(int page, const QRectF& fractions, int width) const
+{
+    if (!m_doc || page < 0 || page >= m_doc->pageCount() || fractions.width() <= 0 || fractions.height() <= 0)
+        return {};
+    const QSizeF points = m_doc->pagePointSize(page);
+    // The whole page at the size that makes the box @p width wide, clipped to the box.
+    const qreal scale = qMin(width / (fractions.width() * points.width()), 4000.0 / qMax(points.width(), points.height()));
+    const QSize full = (points * scale).toSize();
+    const QRect clip = QRectF(fractions.left() * full.width(), fractions.top() * full.height(),
+                              fractions.width() * full.width(), fractions.height() * full.height())
+                           .toAlignedRect()
+                           .intersected(QRect(QPoint(0, 0), full));
+    if (clip.isEmpty())
+        return {};
+    return render(m_doc, {page, full, clip});
+}
+
 QRect PageView::selectionRect() const
 {
     if (m_selectionPage < 0 || m_selectionBounds.isEmpty())
@@ -441,6 +458,7 @@ void PageView::clearSelection()
     m_selectionText.clear();
     m_selectionBounds.clear();
     m_selectionPage = -1;
+    m_selectionArea = false;
     viewport()->update();
     emit selectionCleared();
 }
@@ -562,7 +580,17 @@ void PageView::paintEvent(QPaintEvent* event)
         paintSearchHits(painter, i, r);
         paintMarks(painter, i, r);
 
-        if (i == m_selectionPage) {
+        if (i == m_selectionPage && m_selectionArea) {
+            const qreal scale = pixelsPerPoint();
+            for (const QPolygonF& polygon : std::as_const(m_selectionBounds)) {
+                const QRectF b = polygon.boundingRect();
+                const QRectF box(r.left() + b.left() * scale, r.top() + b.top() * scale, b.width() * scale,
+                                 b.height() * scale);
+                painter.setBrush(QColor(0x4d, 0x8e, 0xff, 30));
+                painter.setPen(QPen(QColor(0x4d, 0x8e, 0xff), 1.5, Qt::DashLine));
+                painter.drawRect(box);
+            }
+        } else if (i == m_selectionPage) {
             const qreal scale = pixelsPerPoint();
             painter.setPen(Qt::NoPen);
             painter.setBrush(kSelection);
@@ -786,6 +814,20 @@ void PageView::paintMarks(QPainter& painter, int page, const QRectF& rect)
             }
         } else if (mark.kind == QLatin1String("note")) {
             paintBubble(painter, markBounds(mark, rect), mark, true);
+        } else if (mark.kind == QLatin1String("area")) {
+            painter.save();
+            color.setAlpha(loud ? 230 : 150);
+            painter.setPen(QPen(color.darker(115), loud ? 2.0 : 1.5));
+            QColor fill = mark.color;
+            fill.setAlpha(focused ? 50 : loud ? 26 : 0);
+            painter.setBrush(fill);
+            for (const QPolygonF& shape : mark.shapes) {
+                QPolygonF mapped;
+                for (const QPointF& f : shape)
+                    mapped << fromFraction(rect, f);
+                painter.drawRect(mapped.boundingRect());
+            }
+            painter.restore();
         } else if (mark.kind == QLatin1String("ai")) {
             color.setAlpha(focused ? 170 : 130);
             painter.save();
@@ -971,7 +1013,7 @@ void PageView::mouseMoveEvent(QMouseEvent* event)
         }
         if (m_tool == Tool::Eraser)
             viewport()->setCursor(pageAt(pos) >= 0 ? eraserCursor() : QCursor(Qt::ArrowCursor));
-        else if (m_tool == Tool::Pen || m_tool == Tool::Note)
+        else if (m_tool == Tool::Pen || m_tool == Tool::Note || m_tool == Tool::Area)
             viewport()->setCursor(pageAt(pos) >= 0 ? Qt::CrossCursor : Qt::ArrowCursor);
         else if (!hover.isEmpty() || linkAt(pos).isValid())
             viewport()->setCursor(Qt::PointingHandCursor);
@@ -997,6 +1039,17 @@ void PageView::mouseMoveEvent(QMouseEvent* event)
     }
     if (m_tool == Tool::Note)
         return;
+    if (m_tool == Tool::Area) {
+        const QSizeF size = m_doc->pagePointSize(m_pressPage);
+        QPointF end = toPoints(m_pressPage, pos);
+        end = QPointF(qBound(0.0, end.x(), size.width()), qBound(0.0, end.y(), size.height()));
+        m_selectionPage = m_pressPage;
+        m_selectionArea = true;
+        m_selectionText.clear();
+        m_selectionBounds = {QPolygonF(QRectF(m_selectionStart, end).normalized())};
+        viewport()->update();
+        return;
+    }
 
     // shortcut: a selection stays on the page it started on; cross-page selection needs stitching two QPdfSelections.
     const QPdfSelection selection = m_doc->getSelection(m_pressPage, m_selectionStart, toPoints(m_pressPage, pos));
@@ -1051,6 +1104,31 @@ void PageView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    if (m_tool == Tool::Area) {
+        const QRectF box = m_selectionBounds.isEmpty() ? QRectF() : m_selectionBounds.first().boundingRect();
+        if (box.width() < 6 || box.height() < 6) {
+            clearSelection();
+            return;
+        }
+        // The words inside, for search, for Copy, and for Gemini when it cannot see the picture.
+        // getSelection needs both ends on a character, so each line of text is cut to the box.
+        QStringList lines;
+        for (const QPolygonF& run : m_doc->getAllText(m_selectionPage).bounds()) {
+            const QRectF line = run.boundingRect();
+            const qreal y = line.center().y();
+            if (y < box.top() || y > box.bottom() || line.right() < box.left() || line.left() > box.right())
+                continue;
+            const QString part = m_doc->getSelection(m_selectionPage, QPointF(qMax(line.left(), box.left()) + 0.5, y),
+                                                     QPointF(qMin(line.right(), box.right()) - 0.5, y))
+                                     .text()
+                                     .trimmed();
+            if (!part.isEmpty())
+                lines << part;
+        }
+        m_selectionText = lines.join(QLatin1Char('\n'));
+        emit selectionFinished();
+        return;
+    }
     if (m_selectionText.trimmed().isEmpty()) {
         clearSelection();
         return;

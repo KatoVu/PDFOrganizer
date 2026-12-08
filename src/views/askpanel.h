@@ -1,4 +1,5 @@
 #pragma once
+#include <QImage>
 #include <QPolygonF>
 #include <QWidget>
 #include <functional>
@@ -28,9 +29,10 @@ public:
     ~AskPanel() override;
 
     /// Explain a passage the reader selected, in a conversation of its own.
-    void explain(const QString& selection, int page, const QList<QPolygonF>& shapes);
+    /// With an @p image, the selection was a boxed area and Gemini is shown its picture.
+    void explain(const QString& selection, int page, const QList<QPolygonF>& shapes, const QImage& image = {});
     /// Start a conversation about a passage, so only it and its page are sent.
-    void askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes);
+    void askAbout(const QString& selection, int page, const QList<QPolygonF>& shapes, const QImage& image = {});
     /// Conversations that closing the paper throws away.
     int openConversations() const;
 
@@ -56,6 +58,8 @@ private:
         int              page = -1;   ///< -1: about the whole paper
         QList<QPolygonF> shapes;
         QString          quote;
+        QImage           image;    ///< an area's screenshot, sent to Gemini as a picture
+        QString          notice;   ///< e.g. that Gemini would not take the picture
         QList<Entry>     entries;
         QString          asking;   ///< the question being answered, as shown
         QString          error;
@@ -69,8 +73,12 @@ private:
     };
 
     Thread*     thread(const QString& id);
+    QImage      areaImage() const;
     Thread&     paper() { return m_threads.first(); }
-    QString     newThread(int page, const QList<QPolygonF>& shapes, const QString& quote);
+    QString     newThread(int page, const QList<QPolygonF>& shapes, const QString& quote, const QImage& image = {});
+    /// The thread's picture as a file to attach, while Gemini has not seen it yet.
+    QStringList images(const Thread& thread) const;
+    QString     passage(const Thread& thread) const;
     /// Show a conversation, or with an empty @p id the list of them.
     void        open(const QString& id);
     void        remove(const QString& id);

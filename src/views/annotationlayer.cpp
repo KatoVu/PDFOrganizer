@@ -61,7 +61,7 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
         connect(button, &QToolButton::clicked, this, [this, view, color = swatch.color] {
             m_pane->setMarkColor(color);
             Annotation mark;
-            mark.kind = QStringLiteral("highlight");
+            mark.kind = view->selectionIsArea() ? QStringLiteral("area") : QStringLiteral("highlight");
             mark.page = view->selectionPage();
             mark.geometry = view->selectionShapes();
             mark.quote = view->selectedText();
@@ -128,6 +128,8 @@ AnnotationLayer::AnnotationLayer(ReaderPane* pane, AnnotationStore* store, ApiCl
         connect(panel, &ThreadPanel::paperRequested, m_pane, &ReaderPane::paperRequested);
     }
     connect(m_panel, &ThreadPanel::filtersChanged, this, &AnnotationLayer::refresh);
+    for (ThreadPanel* panel : {m_panel, m_cardPanel})
+        panel->setAreaRenderer([view](int page, const QRectF& box, int width) { return view->renderArea(page, box, width); });
     connect(store, &AnnotationStore::changed, this, [this](const QString& uuid) {
         if (uuid == m_uuid)
             refresh();
@@ -480,13 +482,14 @@ void AnnotationLayer::step(int delta)
 void AnnotationLayer::commentOnSelection()
 {
     PageView* view = m_pane->view();
-    if (view->selectedText().trimmed().isEmpty()) {
+    if (view->selectedText().trimmed().isEmpty() && !view->selectionIsArea()) {
         if (!view->focusedMark().isEmpty())
             activate(view->focusedMark(), false, true);
         return;
     }
-    const ThreadPanel::Anchor anchor{view->selectionPage(), QStringLiteral("highlight"), view->selectionShapes(),
-                                     view->selectedText()};
+    const ThreadPanel::Anchor anchor{view->selectionPage(),
+                                     view->selectionIsArea() ? QStringLiteral("area") : QStringLiteral("highlight"),
+                                     view->selectionShapes(), view->selectedText()};
     if (m_pane->surfaceVisible(m_panel)) {
         m_panel->openComposer(anchor);
         view->clearSelection();

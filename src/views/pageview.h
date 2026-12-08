@@ -18,7 +18,7 @@ struct PageMark
 {
     QString          id;
     int              page = -1;
-    QString          kind;        ///< "highlight", "underline", "note", "ink", or "ai" for a private AI thread
+    QString          kind;        ///< "highlight", "underline", "note", "ink", "area", or "ai" for a private AI thread
     QList<QPolygonF> shapes;      ///< quads, ink strokes, or one point for a note
     QColor           color;
     bool             mine = false;
@@ -33,7 +33,7 @@ class PageView : public QAbstractScrollArea
     Q_PROPERTY(QColor groundColor READ groundColor WRITE setGroundColor)
 
 public:
-    enum class Tool { Select, Highlight, Underline, Note, Pen, Eraser };
+    enum class Tool { Select, Highlight, Underline, Note, Pen, Eraser, Area };
 
     explicit PageView(QWidget* parent = nullptr);
     ~PageView() override;
@@ -73,6 +73,10 @@ public:
     int              selectionPage() const { return m_selectionPage; }
     QList<QPolygonF> selectionShapes() const;
     QRect            selectionRect() const;
+    /// The selection is a box dragged with the Area tool rather than a run of text.
+    bool             selectionIsArea() const { return m_selectionArea; }
+    /// Part of @p page, as page fractions, drawn @p width pixels wide.
+    QImage           renderArea(int page, const QRectF& fractions, int width) const;
     void             clearSelection();
 
     QColor groundColor() const { return m_ground; }
@@ -172,5 +176,6 @@ private:
     int           m_selectionPage = -1;
     QString          m_selectionText;
     QList<QPolygonF> m_selectionBounds;   ///< page points
+    bool          m_selectionArea = false;
     QPolygonF     m_ink;
 };

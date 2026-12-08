@@ -68,6 +68,7 @@ set(SOURCES
     src/utils/shortcuts.cpp
     src/utils/mentions.cpp
     src/utils/richtext.cpp
+    src/utils/imagestore.cpp
     src/api/aiclient.cpp
     src/views/detailsection.cpp
     src/views/wraptext.cpp
@@ -117,6 +118,7 @@ set(HEADERS
     src/utils/shortcuts.h
     src/utils/mentions.h
     src/utils/richtext.h
+    src/utils/imagestore.h
     src/api/aiclient.h
     src/views/detailsection.h
     src/views/wraptext.h
@@ -227,6 +229,8 @@ if(BUILD_API_SMOKETEST)
         src/api/apitypes.h
         src/controllers/annotationstore.cpp
         src/controllers/annotationstore.h
+        src/utils/imagestore.cpp
+        src/utils/imagestore.h
         src/database/databasemanager.cpp
         src/database/databasemanager.h
         src/models/annotation.cpp
