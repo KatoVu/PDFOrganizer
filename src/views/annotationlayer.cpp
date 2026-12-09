@@ -349,6 +349,9 @@ void AnnotationLayer::buildCard()
     head->addWidget(sidebar);
     head->addWidget(close);
     layout->addWidget(m_cardHeader);
+    m_cardHeader->setCursor(Qt::OpenHandCursor);
+    m_cardHeader->setToolTip(tr("Drag to move"));
+    m_cardHeader->installEventFilter(this);
 
     m_cardPanel = new ThreadPanel(m_store, ThreadPanel::Mode::Single, m_card);
     layout->addWidget(m_cardPanel, 1);
@@ -389,6 +392,7 @@ void AnnotationLayer::openCard(const QString& id, const ThreadPanel::Anchor& anc
 {
     m_cardMark = id;
     m_cardAnchor = anchor;
+    m_cardMoved = false;
     m_card->show();
     m_card->raise();
     if (id.isEmpty()) {
@@ -408,6 +412,7 @@ void AnnotationLayer::closeCard()
     if (!m_cardOpen)
         return;
     m_cardOpen = false;
+    m_cardMoved = false;
     const bool composing = m_cardMark.isEmpty();
     m_cardMark.clear();
     m_cardAnchor = {};
@@ -423,6 +428,15 @@ void AnnotationLayer::placeCard()
     if (!m_cardOpen)
         return;
     PageView* view = m_pane->view();
+    if (m_cardMoved) {
+        QWidget* host = m_pane->overlayHost();
+        const int content = m_cardPanel->contentHeight(m_card->width() - 2) + m_cardHeader->sizeHint().height() + 10;
+        const int height = qMin(content, int(host->height() * 0.7));
+        const QPoint pos(qBound(0, m_card->x(), qMax(0, host->width() - m_card->width())),
+                         qBound(0, m_card->y(), qMax(0, host->height() - height)));
+        m_card->setGeometry(QRect(pos, QSize(m_card->width(), height)));
+        return;
+    }
     const QRect anchor = m_cardMark.isEmpty() ? view->shapesRect(m_cardAnchor.page, m_cardAnchor.shapes)
                                               : view->markRect(m_cardMark);
     if (anchor.isEmpty() || !anchor.intersects(view->viewport()->rect())) {
@@ -460,6 +474,32 @@ bool AnnotationLayer::eventFilter(QObject* watched, QEvent* event)
     // Events also arrive while the pane is being torn down, so nothing here reaches through it.
     if (event->type() == QEvent::Resize && watched == m_host)
         QTimer::singleShot(0, this, &AnnotationLayer::placeCard);
+    if (watched == m_cardHeader && m_host) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            if (mouse->button() == Qt::LeftButton) {
+                m_cardGrab = mouse->globalPosition().toPoint() - m_card->pos();
+                m_cardHeader->setCursor(Qt::ClosedHandCursor);
+                return true;
+            }
+            break;
+        case QEvent::MouseMove:
+            if (mouse->buttons() & Qt::LeftButton) {
+                const QPoint to = mouse->globalPosition().toPoint() - m_cardGrab;
+                m_card->move(qBound(0, to.x(), qMax(0, m_host->width() - m_card->width())),
+                             qBound(0, to.y(), qMax(0, m_host->height() - m_card->height())));
+                m_cardMoved = true;
+                return true;
+            }
+            break;
+        case QEvent::MouseButtonRelease:
+            m_cardHeader->setCursor(Qt::OpenHandCursor);
+            break;
+        default:
+            break;
+        }
+    }
     // A click elsewhere on the page puts the card away, unless a new comment is being written in it.
     if (event->type() == QEvent::MouseButtonPress && watched == m_viewport && m_cardOpen && !m_cardPanel->composing())
         closeCard();

@@ -11,6 +11,9 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QFileDialog>
+#include <QPixmap>
+#include <QImage>
+#include <QDesktopServices>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -71,7 +74,114 @@ QPushButton* actionButton(const QString& text, QWidget* parent)
     return button;
 }
 
-// Adds pictures to a comment as ![](image:…), the way Zotero lets a note hold an image.
+// A comment's pictures sit under its editor as thumbnails, out of the text; they join the
+// Markdown as ![](image:…) lines when it is posted, the way Zotero lets a note hold an image.
+QStringList pictures(const QPlainTextEdit* edit)
+{
+    return edit->property("pictures").toStringList();
+}
+
+QString bodyOf(const QPlainTextEdit* edit)
+{
+    QString body = edit->toPlainText().trimmed();
+    for (const QString& name : pictures(edit))
+        body += (body.isEmpty() ? QString() : QStringLiteral("\n\n")) + QStringLiteral("![](image:%1)").arg(name);
+    return body;
+}
+
+void refreshStrip(QPlainTextEdit* edit);
+
+void setPictures(QPlainTextEdit* edit, const QStringList& names)
+{
+    edit->setProperty("pictures", names);
+    refreshStrip(edit);
+    emit edit->textChanged();
+}
+
+void setBodyOf(QPlainTextEdit* edit, const QString& body)
+{
+    static const QRegularExpression picture(
+        QStringLiteral("\\n*!\\[[^\\]\\n]*\\]\\(image:([0-9a-f]{64}\\.(?:png|jpg|gif))\\)"));
+    QStringList names;
+    for (auto it = picture.globalMatch(body); it.hasNext();)
+        names << it.next().captured(1);
+    edit->setProperty("pictures", names);
+    edit->setPlainText(QString(body).remove(picture).trimmed());
+    refreshStrip(edit);
+}
+
+/// The thumbnails under @p edit; put it in the layout right after the editor.
+QWidget* pictureStrip(QPlainTextEdit* edit)
+{
+    auto* strip = edit->property("pictureStrip").value<QWidget*>();
+    if (!strip) {
+        strip = new QWidget(edit->parentWidget());
+        strip->setObjectName(QStringLiteral("threadPictureStrip"));
+        auto* row = new QHBoxLayout(strip);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        edit->setProperty("pictureStrip", QVariant::fromValue(strip));
+        QObject::connect(ImageStore::instance(), &ImageStore::ready, strip, [edit](const QString& name) {
+            if (pictures(edit).contains(name))
+                refreshStrip(edit);
+        });
+        refreshStrip(edit);
+    }
+    return strip;
+}
+
+void refreshStrip(QPlainTextEdit* edit)
+{
+    auto* strip = edit->property("pictureStrip").value<QWidget*>();
+    if (!strip)
+        return;
+    QLayout* row = strip->layout();
+    while (QLayoutItem* item = row->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    const QStringList names = pictures(edit);
+    const qreal dpr = strip->devicePixelRatioF();
+    for (const QString& name : names) {
+        auto* thumb = new QToolButton(strip);
+        thumb->setObjectName(QStringLiteral("threadPicture"));
+        thumb->setFixedSize(64, 64);
+        thumb->setIconSize(QSize(58, 58));
+        thumb->setCursor(Qt::PointingHandCursor);
+        const QImage image(ImageStore::path(name));
+        if (image.isNull()) {
+            thumb->setText(QObject::tr("…"));
+            thumb->setToolTip(QObject::tr("Downloading the picture"));
+        } else {
+            QPixmap pixmap = QPixmap::fromImage(
+                image.scaled(QSize(58, 58) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            pixmap.setDevicePixelRatio(dpr);
+            thumb->setIcon(pixmap);
+            thumb->setToolTip(QObject::tr("Open the picture"));
+        }
+        QObject::connect(thumb, &QToolButton::clicked, thumb, [name] {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(ImageStore::path(name)));
+        });
+        auto* remove = new QToolButton(thumb);
+        remove->setObjectName(QStringLiteral("threadPictureRemove"));
+        remove->setIcon(ReaderStyle::icon(ReaderStyle::Icon::Close));
+        remove->setIconSize(QSize(11, 11));
+        remove->setFixedSize(18, 18);
+        remove->move(64 - 20, 2);
+        remove->setCursor(Qt::PointingHandCursor);
+        remove->setToolTip(QObject::tr("Remove the picture"));
+        QObject::connect(remove, &QToolButton::clicked, edit, [edit, name] {
+            QStringList left = pictures(edit);
+            left.removeAll(name);
+            // Deferred: this button goes with the strip it is rebuilt from.
+            QTimer::singleShot(0, edit, [edit, left] { setPictures(edit, left); });
+        });
+        row->addWidget(thumb);
+    }
+    static_cast<QHBoxLayout*>(row)->addStretch();
+    strip->setVisible(!names.isEmpty());
+}
+
 QPushButton* attachButton(QPlainTextEdit* edit, QWidget* parent)
 {
     auto* button = actionButton(QObject::tr("Picture…"), parent);
@@ -79,19 +189,16 @@ QPushButton* attachButton(QPlainTextEdit* edit, QWidget* parent)
     QObject::connect(button, &QPushButton::clicked, edit, [edit] {
         const QStringList files = QFileDialog::getOpenFileNames(edit, QObject::tr("Attach Pictures"), QString(),
                                                                 QObject::tr("Pictures (*.png *.jpg *.jpeg *.gif)"));
+        QStringList names = pictures(edit);
         for (const QString& file : files) {
             QString error;
             const QString name = ImageStore::add(file, &error);
-            if (name.isEmpty()) {
+            if (name.isEmpty())
                 QMessageBox::warning(edit, QObject::tr("Attach Picture"), error);
-                continue;
-            }
-            QTextCursor cursor = edit->textCursor();
-            if (cursor.positionInBlock() > 0)
-                cursor.insertText(QStringLiteral("\n"));
-            cursor.insertText(QStringLiteral("![](image:%1)\n").arg(name));
-            edit->setTextCursor(cursor);
+            else if (!names.contains(name))
+                names << name;
         }
+        setPictures(edit, names);
         edit->setFocus();
     });
     return button;
@@ -241,7 +348,7 @@ ThreadPanel::ThreadPanel(AnnotationStore* store, Mode mode, QWidget* parent)
     m_search = new QLineEdit(m_bar);
     m_search->setObjectName(QStringLiteral("threadSearch"));
     m_search->setPlaceholderText(tr("Search comments"));
-    m_search->setClearButtonEnabled(true);
+    ReaderStyle::clearButton(m_search);
     m_search->addAction(ReaderStyle::icon(ReaderStyle::Icon::Search), QLineEdit::LeadingPosition);
     barLayout->addWidget(m_search);
     auto* filters = new QHBoxLayout;
@@ -287,6 +394,7 @@ ThreadPanel::ThreadPanel(AnnotationStore* store, Mode mode, QWidget* parent)
     composerButtons->addWidget(post);
     composerLayout->addWidget(m_composerQuote);
     composerLayout->addWidget(m_composerEdit);
+    composerLayout->addWidget(pictureStrip(m_composerEdit));
     composerLayout->addLayout(composerButtons);
     m_composer->hide();
     root->addWidget(m_composer);
@@ -490,7 +598,7 @@ bool ThreadPanel::composing() const
 void ThreadPanel::closeComposer()
 {
     const bool was = !m_composer->isHidden();
-    m_composerEdit->clear();
+    setBodyOf(m_composerEdit, {});
     m_composer->hide();
     m_composerAnchor = {};
     if (was && m_mode == Mode::Single && m_focused.isEmpty())
@@ -499,11 +607,11 @@ void ThreadPanel::closeComposer()
 
 void ThreadPanel::postComposer()
 {
-    const QString body = m_composerEdit->toPlainText().trimmed();
+    const QString body = bodyOf(m_composerEdit);
     if (body.isEmpty())
         return;
     const Anchor anchor = m_composerAnchor;
-    m_composerEdit->clear();
+    setBodyOf(m_composerEdit, {});
     m_composer->hide();
     m_composerAnchor = {};
     emit composed(anchor, body);
@@ -650,11 +758,12 @@ QWidget* ThreadPanel::buildCard(const Annotation& root, const QList<Annotation>&
     const QString draftKey = QStringLiteral("reply:") + root.clientId;
     const bool first = root.body.isEmpty() && replies.isEmpty();
     auto* reply = editor(draftKey, first ? tr("Comment on this… Markdown, $math$ and @papers work") : tr("Reply…"), card);
-    reply->setPlainText(m_drafts.value(draftKey));
+    setBodyOf(reply, m_drafts.value(draftKey));
     connect(reply, &QPlainTextEdit::textChanged, this,
-            [this, reply, draftKey] { m_drafts[draftKey] = reply->toPlainText(); });
+            [this, reply, draftKey] { m_drafts[draftKey] = bodyOf(reply); });
     layout->addSpacing(2);
     layout->addWidget(reply);
+    layout->addWidget(pictureStrip(reply));
 
     auto* actions = new QHBoxLayout;
     actions->setSpacing(2);
@@ -696,7 +805,7 @@ QWidget* ThreadPanel::buildCard(const Annotation& root, const QList<Annotation>&
     post->setObjectName(QStringLiteral("threadPost"));
     post->setCursor(Qt::PointingHandCursor);
     connect(post, &QPushButton::clicked, this, [this, reply, id, draftKey] {
-        const QString body = reply->toPlainText().trimmed();
+        const QString body = bodyOf(reply);
         if (body.isEmpty()) {
             reply->setFocus();
             return;
@@ -806,16 +915,18 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
     if (entry.clientId == m_editing) {
         const QString key = QStringLiteral("edit:") + entry.clientId;
         auto* edit = editor(key, QString(), box);
-        edit->setPlainText(m_drafts.contains(key) ? m_drafts.value(key) : entry.body);
-        connect(edit, &QPlainTextEdit::textChanged, this, [this, edit, key] { m_drafts[key] = edit->toPlainText(); });
+        setBodyOf(edit, m_drafts.contains(key) ? m_drafts.value(key) : entry.body);
+        connect(edit, &QPlainTextEdit::textChanged, this, [this, edit, key] { m_drafts[key] = bodyOf(edit); });
         auto* buttons = new QHBoxLayout;
         auto* cancel = actionButton(tr("Cancel"), box);
         auto* save = new QPushButton(tr("Save"), box);
         save->setObjectName(QStringLiteral("threadPost"));
+        buttons->addWidget(attachButton(edit, box));
         buttons->addStretch();
         buttons->addWidget(cancel);
         buttons->addWidget(save);
         layout->addWidget(edit);
+        layout->addWidget(pictureStrip(edit));
         layout->addLayout(buttons);
         const QString id = entry.clientId;
         connect(cancel, &QPushButton::clicked, this, [this, key] {
@@ -824,7 +935,7 @@ QWidget* ThreadPanel::buildEntry(const Annotation& entry, bool isRoot, QWidget* 
             rebuild();
         });
         connect(save, &QPushButton::clicked, this, [this, edit, key, id] {
-            const QString body = edit->toPlainText().trimmed();
+            const QString body = bodyOf(edit);
             if (body.isEmpty())
                 return;
             m_drafts.remove(key);
@@ -864,7 +975,7 @@ bool ThreadPanel::eventFilter(QObject* watched, QEvent* event)
                 submit ? postComposer() : closeComposer();
             } else if (draftKey.startsWith(QLatin1String("reply:"))) {
                 if (submit) {
-                    const QString body = edit->toPlainText().trimmed();
+                    const QString body = bodyOf(edit);
                     if (!body.isEmpty()) {
                         m_drafts.remove(draftKey);
                         emit replied(draftKey.mid(6), body);
@@ -876,7 +987,7 @@ bool ThreadPanel::eventFilter(QObject* watched, QEvent* event)
                 }
             } else if (draftKey.startsWith(QLatin1String("edit:"))) {
                 const QString id = draftKey.mid(5);
-                const QString body = edit->toPlainText().trimmed();
+                const QString body = bodyOf(edit);
                 m_drafts.remove(draftKey);
                 m_editing.clear();
                 if (submit && !body.isEmpty())

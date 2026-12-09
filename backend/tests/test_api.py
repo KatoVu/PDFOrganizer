@@ -1726,3 +1726,30 @@ def test_area_comments_are_kept(alice):
     )
     assert created.status_code == 201, created.text
     assert created.json()["kind"] == "area"
+
+
+def test_a_picture_goes_when_no_comment_uses_it(alice, monkeypatch):
+    import hashlib
+
+    from app import storage as storage_module
+
+    blobs = _image_storage(monkeypatch)
+    deleted: list[str] = []
+    monkeypatch.setattr(storage_module.storage, "delete", lambda b2_id, name: deleted.append(name))
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    name = hashlib.sha256(PNG).hexdigest() + ".png"
+    url = f"/groups/{group_id}/images/{name}"
+    assert alice.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code == 204
+    notes = f"/groups/{group_id}/files/{file['id']}/notes"
+    ref = f"![](image:{name})"
+    first = alice.post(notes, json={"body": f"one {ref}", "client_id": "picture-one"}).json()
+    second = alice.post(notes, json={"body": f"two {ref}", "client_id": "picture-two"}).json()
+
+    assert alice.patch(f"/notes/{first['id']}", json={"body": "one, no picture"}).status_code == 200
+    assert deleted == [] and alice.get(url).status_code == 200
+
+    assert alice.delete(f"/notes/{second['id']}").status_code == 204
+    assert deleted == [f"images/{group_id}/{name}"]
+    assert alice.get(url).status_code == 404
+    assert blobs

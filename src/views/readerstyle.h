@@ -2,6 +2,8 @@
 #include <QColor>
 #include <QIcon>
 
+class QLineEdit;
+
 namespace ReaderStyle {
 
 enum class Icon {
@@ -39,6 +41,9 @@ enum class Icon {
 };
 
 QIcon icon(Icon which);
+
+/// Turns on @p edit's clear button with an icon that shows on the dark theme.
+void clearButton(QLineEdit* edit);
 
 /// Stable mark color for a user; -1 (signed out) gets the first hue.
 QColor authorColor(int userId);

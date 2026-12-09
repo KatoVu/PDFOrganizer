@@ -7,17 +7,21 @@ computers. Only pictures are taken: PNG, JPEG or GIF, at most 10 MB.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from fastapi import APIRouter, File as UploadField, Response, UploadFile, status
+from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
 
 from ..deps import CurrentUser, DbSession, group_or_404
 from ..errors import ApiError, bad_request, not_found
-from ..models import NoteImage
+from ..models import Note, NoteImage
 from ..storage import sha256_of, storage
 
 router = APIRouter(tags=["images"])
+log = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 NAME = re.compile(r"^([0-9a-f]{64})\.(png|jpg|gif)$")
@@ -27,6 +31,38 @@ MAGIC = {
     "gif": (b"GIF87a", b"GIF89a"),
 }
 MEDIA = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}
+REF = re.compile(r"image:([0-9a-f]{64}\.(?:png|jpg|gif))")
+
+
+def prune(db: Session, group_id: int, bodies: list[str]) -> None:
+    """Delete the pictures named in ``bodies`` that no live note in the group still uses.
+
+    Called after a note's text changes or it is deleted. A note restored later
+    (undo) uploads its pictures again.
+    """
+    names = {name for body in bodies for name in REF.findall(body or "")}
+    for name in sorted(names):
+        image = db.get(NoteImage, (group_id, name))
+        if image is None:
+            continue
+        used = db.execute(
+            select(
+                exists().where(
+                    Note.group_id == group_id,
+                    Note.deleted_at.is_(None),
+                    Note.body.contains(name),
+                )
+            )
+        ).scalar()
+        if used:
+            continue
+        try:
+            storage.delete(image.b2_file_id, image.b2_file_name)
+        except Exception:  # noqa: BLE001 - the note change stands; the blob waits for a later prune
+            log.exception("Could not delete picture %s of group %s", name, group_id)
+            continue
+        db.execute(delete(NoteImage).where(NoteImage.group_id == group_id, NoteImage.name == name))
+        db.commit()
 
 
 def _parse(name: str) -> tuple[str, str]:

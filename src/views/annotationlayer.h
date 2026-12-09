@@ -69,6 +69,9 @@ private:
     bool             m_cardOpen = false;
     QString          m_cardMark;
     ThreadPanel::Anchor m_cardAnchor;
+    /// Dragged by its header: it stays where it was put until it closes.
+    bool             m_cardMoved = false;
+    QPoint           m_cardGrab;
     QHash<QString, Placement> m_relocated;
     bool m_touched = false;
 };

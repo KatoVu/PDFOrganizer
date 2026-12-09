@@ -30,7 +30,7 @@ public:
     /// Copies a PNG, JPEG or GIF of at most 10 MB into the store; its name, or empty with @p error set.
     static QString add(const QString& file, QString* error);
 
-    /// Uploads those of @p names kept here that the group has not had from this computer.
+    /// Uploads those of @p names kept here; the server skips any it already has.
     void upload(ApiClient* api, int groupId, const QStringList& names, std::function<void()> done,
                 std::function<void(const ApiError&)> failed);
     /// Downloads @p names not kept here yet; ready() says when each arrives.
@@ -41,7 +41,6 @@ signals:
 
 private:
     using QObject::QObject;
-    static QString sentMark(int groupId, const QString& name);
 
     QSet<QString> m_fetching;
 };

@@ -1,4 +1,5 @@
 #include "settingsdialog.h"
+#include "views/readerstyle.h"
 #include "database/databasemanager.h"
 #include <QVBoxLayout>
 #include <QFormLayout>
@@ -225,7 +226,7 @@ QWidget* SettingsDialog::buildShortcutsPage()
 
     auto* filter = new QLineEdit(page);
     filter->setPlaceholderText(QStringLiteral("Filter by action or key"));
-    filter->setClearButtonEnabled(true);
+    ReaderStyle::clearButton(filter);
     layout->addWidget(filter);
 
     m_shortcutTree = new QTreeWidget(page);
