@@ -2,7 +2,7 @@
 (() => {
   "use strict";
 
-  const REPO = "DragMaid/PDFOrganizer";
+  const REPO = "KatoVu/Scholia";
   const PLATFORMS = {
     linux: { label: "Linux", suffix: "linux-x86_64.AppImage" },
     mac: { label: "macOS", suffix: "macos-universal.dmg" },

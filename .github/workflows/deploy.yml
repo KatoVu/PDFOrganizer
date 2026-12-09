@@ -45,9 +45,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - image: pdforganizer-api
+          - image: scholia-api
             context: backend
-          - image: pdforganizer-site
+          - image: scholia-site
             context: site
 
     steps:
@@ -74,7 +74,7 @@ jobs:
             ${{ steps.name.outputs.ref }}:latest
           # The vendor label is what deploy.sh prunes by, so it never touches other sites' images.
           labels: |
-            org.opencontainers.image.vendor=pdforganizer
+            org.opencontainers.image.vendor=scholia
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.image }}
