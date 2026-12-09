@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scholia</title>
-  <meta name="description" content="A desktop PDF library for research groups. Point it at a folder and your team shares the same papers, tags and notes, always in sync. Free and open source for Linux, macOS and Windows.">
+  <meta name="description" content="Read papers together. A desktop PDF reader and library for research groups: comments in the margins, AI help on any passage, shared tags, always in sync. Free and open source for Linux, macOS and Windows.">
   <meta name="theme-color" content="#111214">
   <meta name="color-scheme" content="dark">
 
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Scholia: your team's papers, in one place">
-  <meta property="og:description" content="Tagged, discussed, and always in sync. Free for Linux, macOS and Windows.">
+  <meta property="og:title" content="Scholia: read papers together">
+  <meta property="og:description" content="Comments in the margins, AI help on any passage, and a library your group shares. Free for Linux, macOS and Windows.">
   <meta property="og:image" content="img/og.jpg">
   <meta name="twitter:card" content="summary_large_image">
 
@@ -32,7 +32,7 @@
       <ul class="topbar__links">
         <li><a href="#features">Features</a></li>
         <li><a href="#self-host">Self-host</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer" class="topbar__gh">
+        <li><a href="https://github.com/KatoVu/Scholia" class="topbar__gh">
           <svg class="icon" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
       </ul>
       <a class="btn btn--small" href="#download">Download</a>
@@ -43,34 +43,34 @@
     <!-- Hero -->
     <section class="hero" id="top">
       <div class="wrap hero__copy">
-        <h1>Your team's papers,<br> in one place.</h1>
-        <p class="hero__lede">Tagged, discussed, and always in sync. Point it at a folder and your whole group gets the same papers, tags and notes.</p>
+        <h1>Read papers<br> together.</h1>
+        <p class="hero__lede">Comment in the margins, ask AI about any passage, and keep your group's library in sync. Point it at a folder and everyone gets the same papers, tags and discussion.</p>
         <div class="hero__actions">
-          <a class="btn btn--primary" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-download="auto">
+          <a class="btn btn--primary" href="https://github.com/KatoVu/Scholia/releases/latest" data-download="auto">
             <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>
             <span data-download-label>Download</span>
           </a>
           <a class="btn btn--ghost" href="#download">All platforms</a>
         </div>
-        <p class="hero__meta"><span data-release-meta>Free and open source · Linux, macOS, Windows</span> · <a href="https://github.com/DragMaid/PDFOrganizer">Source on GitHub</a></p>
+        <p class="hero__meta"><span data-release-meta>Free and open source · Linux, macOS, Windows</span> · <a href="https://github.com/KatoVu/Scholia">Source on GitHub</a></p>
       </div>
 
       <div class="wrap wrap--wide">
         <figure class="shot" data-tour>
           <figcaption class="tour">
-            <button type="button" class="tour__stop" data-region="0,8,11.8,10.8">Folders become groups</button>
-            <button type="button" class="tour__stop" data-region="0.2,4.3,21.3,3.6">Live search</button>
-            <button type="button" class="tour__stop" data-region="13.2,8.4,59.8,73">Thumbnails with sync dots</button>
-            <button type="button" class="tour__stop" data-region="0,75.5,11.6,9">Tag filters</button>
-            <button type="button" class="tour__stop" data-region="81.5,18.6,17.5,16.6">Group, members, share code</button>
-            <button type="button" class="tour__stop" data-region="81.3,42.6,18.3,22.5">Notes on the paper</button>
+            <button type="button" class="tour__stop" data-region="0,3.5,11.7,96">Pages and outline</button>
+            <button type="button" class="tour__stop" data-region="30.7,74.4,22.7,5.3">Highlights</button>
+            <button type="button" class="tour__stop" data-region="52.9,14.5,19.7,59">Comments beside the passage</button>
+            <button type="button" class="tour__stop" data-region="70.8,74.4,2.4,4.9">Margin markers</button>
+            <button type="button" class="tour__stop" data-region="74.8,4,25.2,95">Ask AI about a passage</button>
+            <button type="button" class="tour__stop" data-region="33,94.6,20,3.6">Mark-up tools</button>
           </figcaption>
           <div class="shot__frame">
             <div class="shot__chrome" aria-hidden="true"><span></span><span></span><span></span></div>
             <div class="shot__stage">
-              <img src="img/app.webp" srcset="img/app-1100.webp 1100w, img/app.webp 1920w" sizes="(min-width: 1320px) 1240px, 94vw"
-                   width="1920" height="1031" fetchpriority="high"
-                   alt="Scholia in grid view: a folder tree on the left, a grid of paper thumbnails each with a green sync dot, and a details panel on the right showing the group, its share code, members and a note.">
+              <img src="img/reader.webp" srcset="img/reader-1100.webp 1100w, img/reader.webp 1920w" sizes="(min-width: 1320px) 1240px, 94vw"
+                   width="1920" height="1030" fetchpriority="high"
+                   alt="The Scholia reader: page thumbnails on the left, a paper with a highlighted equation, a comment card beside it with an AI answer, and the Ask AI panel on the right working through the proof.">
               <div class="shot__spot" data-spot aria-hidden="true"></div>
             </div>
           </div>
@@ -83,12 +83,43 @@
       <div class="wrap wrap--narrow">
         <h2>No more “which version of the paper are we on?”</h2>
         <p>Shared research runs on a shared drive, a group chat, and everyone's memory. Someone downloads a PDF, renames it <code>final_v3_REAL.pdf</code>, drops a thought in Slack, and three weeks later nobody can find either.</p>
-        <p class="problem__turn">Scholia puts the file, the tags and the conversation in the same window.</p>
+        <p class="problem__turn">Scholia puts the paper, the tags and the conversation in the same window, right beside the passage you're talking about.</p>
       </div>
     </section>
 
     <!-- Features -->
     <section class="features" id="features" aria-label="Features">
+      <article class="feature wrap">
+        <div class="feature__text">
+          <h2>Talk about the passage, <em>on</em> the passage.</h2>
+          <p>Select a sentence, an equation or a boxed figure and press <kbd>C</kbd>. The thread opens beside it, and a marker in the margin shows where every discussion is. Your group sees it, replies, and resolves it when it's settled.</p>
+          <p class="feature__aside">Comments take Markdown, LaTeX math and pictures. Type <code>@</code> to link another paper in the group.</p>
+        </div>
+        <div class="feature__visual">
+          <figure class="crop crop--grid">
+            <img src="img/comment.webp" width="820" height="690" loading="lazy"
+                 alt="A highlighted equation on page 4 with a comment card beside it, holding an AI answer that walks through the proof with rendered math.">
+          </figure>
+        </div>
+      </article>
+
+      <article class="feature feature--flip wrap">
+        <div class="feature__text">
+          <h2>Ask AI without leaving the page.</h2>
+          <p>Select a passage and choose <strong>Explain</strong> or <strong>Ask AI</strong>. Each passage gets its own conversation, marked by a sparkle in the margin, and only that passage and its page are sent. Keep reading while up to three answers come in.</p>
+          <dl class="rules">
+            <div><dt>Keep what's useful.</dt><dd>Leave an answer as a comment on the passage, or add it to the paper's summary. Either is marked as written by AI.</dd></div>
+            <div><dt>Runs from your computer.</dt><dd>Use Gemini's website with no key, or your own Gemini, OpenAI or Anthropic key. Questions never pass through the Scholia server.</dd></div>
+          </dl>
+        </div>
+        <div class="feature__visual">
+          <figure class="crop">
+            <img src="img/ask.webp" width="484" height="720" loading="lazy"
+                 alt="The Ask AI panel: a quoted passage, the question “prove this formula for me”, and a step-by-step answer with rendered sums.">
+          </figure>
+        </div>
+      </article>
+
       <article class="feature wrap">
         <div class="feature__text">
           <h2>A folder <em>is</em> a shared space.</h2>
@@ -111,17 +142,17 @@
 
       <article class="feature feature--flip wrap">
         <div class="feature__text">
-          <h2>Tags and notes stay with the paper.</h2>
-          <p>Leave a thought on a PDF and your teammates see it right beside the file, not buried in a chat log. Tags are shared with the group and filter the library in one click.</p>
+          <h2>A library your whole group shares.</h2>
+          <p>Tags are shared with the group and filter the library in one click. Each paper keeps a summary for people who haven't read it yet, and its details show who has it and whether it's in sync.</p>
           <dl class="rules">
             <div><dt>Tags never fight.</dt><dd>Two people adding the same tag at once just works.</dd></div>
-            <div><dt>Notes keep their author.</dt><dd>Only you can edit your own notes. If someone else changed a note while you were editing it, your save is refused and you're shown the text you would have overwritten, so nothing is lost.</dd></div>
+            <div><dt>Comments keep their author.</dt><dd>Only you can edit your own comments. If someone else changed one while you were editing it, your save is refused and you're shown the text you would have overwritten, so nothing is lost.</dd></div>
           </dl>
         </div>
         <div class="feature__visual">
           <figure class="crop">
-            <img src="img/details.webp" width="360" height="560" loading="lazy"
-                 alt="The details panel: the group papers/pdfphile, its share code, one member, and a note reading “Gud stuff” with Edit and Delete buttons.">
+            <img src="img/details.webp" width="420" height="640" loading="lazy"
+                 alt="The details panel for a paper: its tags, a Sync card for the group papers/logparser, its info, and the group's share code and members.">
           </figure>
         </div>
       </article>
@@ -133,15 +164,15 @@
         </div>
         <div class="feature__visual">
           <figure class="crop crop--grid">
-            <img src="img/grid.webp" width="572" height="484" loading="lazy"
-                 alt="Six paper thumbnails from the grid view, each with a green dot in its corner: every file is shared with the group.">
+            <img src="img/grid.webp" width="572" height="500" loading="lazy"
+                 alt="Six paper thumbnails from the grid view with their tags, each with a green dot in its corner: every file is shared with the group.">
           </figure>
           <ul class="states">
             <li class="state state--shared"><span class="state__dot" aria-hidden="true"></span><strong>Shared</strong><span>The group has this file.</span></li>
             <li class="state state--local"><span class="state__dot" aria-hidden="true"></span><strong>Only on this machine</strong><span>Not uploaded yet.</span></li>
             <li class="state state--moving"><span class="state__dot" aria-hidden="true"></span><strong>Moving</strong><span>Uploading right now.</span></li>
           </ul>
-          <p class="states__foot">Offline? Tags and notes you write are queued and go out with the next sync.</p>
+          <p class="states__foot">Offline? Tags, marks and comments are saved on your computer and go out with the next sync.</p>
         </div>
       </article>
 
@@ -170,10 +201,10 @@
       <div class="wrap">
         <h2 id="promises-h">Built to get out of the way.</h2>
         <div class="promises__grid">
-          <div class="promise"><h3>Nothing blocks.</h3><p>Tagging, notes and syncing are independent. You never have to sync before writing a tag, and a sync never freezes the window.</p></div>
+          <div class="promise"><h3>Nothing blocks.</h3><p>Reading, commenting, asking AI and syncing are independent. You never have to sync before writing a comment, and a sync never freezes the window.</p></div>
           <div class="promise"><h3>Nothing is silent.</h3><p>Every action reports back as a one-line status message, not a pop-up you have to dismiss. Errors say what went wrong in plain English.</p></div>
           <div class="promise"><h3>Nothing is a mystery.</h3><p>Hover any file to see whether the group has it and whether your edits are still waiting to upload.</p></div>
-          <div class="promise"><h3>Nothing is lost.</h3><p>Tags and notes written offline wait for the next sync. If a note changed under you, your edit is refused and handed back instead of overwriting anyone.</p></div>
+          <div class="promise"><h3>Nothing is lost.</h3><p>Tags, marks and comments made offline wait for the next sync. If a comment changed under you, your edit is refused and handed back instead of overwriting anyone.</p></div>
         </div>
       </div>
     </section>
@@ -182,12 +213,14 @@
     <section class="keys" aria-labelledby="keys-h">
       <div class="wrap keys__inner">
         <h2 id="keys-h">Find it in a keystroke.</h2>
-        <p>Live search across names and tags. A sortable list view for scanning, and a grid of real page thumbnails for browsing.</p>
+        <p>Live search across names, tags and the text of every paper. In the reader, every tool has its own key, and every key can be changed.</p>
         <ul class="keys__list">
           <li><span><kbd>Ctrl</kbd><kbd>O</kbd></span>Add a folder</li>
-          <li><span><kbd>Ctrl</kbd><kbd>1</kbd></span>List view</li>
-          <li><span><kbd>Ctrl</kbd><kbd>2</kbd></span>Grid view</li>
-          <li><span><kbd>Enter</kbd></span>Open the selected PDF</li>
+          <li><span><kbd>H</kbd></span>Highlight</li>
+          <li><span><kbd>C</kbd></span>Comment on a selection</li>
+          <li><span><kbd>A</kbd></span>Ask AI</li>
+          <li><span><kbd>]</kbd></span>All comments</li>
+          <li><span><kbd>?</kbd></span>Every shortcut</li>
         </ul>
       </div>
     </section>
@@ -198,8 +231,8 @@
         <div class="selfhost__text">
           <h2 id="selfhost-h">Your server, your papers.</h2>
           <p>Everything shared goes through a small FastAPI service backed by Postgres and Backblaze B2. The desktop app never holds a database password or a storage key; it only knows a server address and a sign-in token.</p>
-          <p>Working solo? Folders, tags, notes, thumbnails and search all work without an account. Sign in only when you want to share.</p>
-          <a class="link-arrow" href="https://github.com/DragMaid/PDFOrganizer/blob/main/backend/README.md">Backend setup guide
+          <p>Working solo? Reading, marks, folders, tags and search all work without an account, and AI help needs none either. Sign in only when you want to share.</p>
+          <a class="link-arrow" href="https://github.com/KatoVu/Scholia/blob/main/backend/README.md">Backend setup guide
             <svg class="icon" aria-hidden="true"><use href="img/icons.svg#arrow-right"/></svg></a>
         </div>
         <div class="code" role="group" aria-label="Running the backend">
@@ -208,7 +241,7 @@
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#copy"/></svg><span>Copy</span>
             </button>
           </div>
-<pre id="code-backend"><code><span class="c"># in PDFOrganizer/backend</span>
+<pre id="code-backend"><code><span class="c"># in Scholia/backend</span>
 uv sync
 cp .env.example .env
 <span class="c"># edit .env: JWT secret, B2 keys</span>
@@ -228,23 +261,23 @@ uv run uvicorn app.main:app --port 8000</code></pre>
           <li class="platform" data-platform="linux">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#linux"/></svg>
             <div class="platform__name"><strong>Linux</strong><span>AppImage · x86_64</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="linux-x86_64.AppImage">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="linux-x86_64.AppImage">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
           <li class="platform" data-platform="mac">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#apple"/></svg>
             <div class="platform__name"><strong>macOS</strong><span>Disk image · Apple silicon &amp; Intel</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="macos-universal.dmg">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="macos-universal.dmg">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
           <li class="platform" data-platform="windows">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#windows"/></svg>
             <div class="platform__name"><strong>Windows</strong><span>Zip · x64</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="windows-x64.zip">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="windows-x64.zip">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
         </ul>
-        <p class="download__note">The macOS build isn't notarized yet. The first time you open it, allow it under <strong>System Settings › Privacy &amp; Security</strong>. Prefer to build it yourself? <a href="https://github.com/DragMaid/PDFOrganizer/blob/main/docs/building.md">Build from source</a>.</p>
+        <p class="download__note">The macOS build isn't notarized yet. The first time you open it, allow it under <strong>System Settings › Privacy &amp; Security</strong>. Prefer to build it yourself? <a href="https://github.com/KatoVu/Scholia/blob/main/docs/building.md">Build from source</a>.</p>
       </div>
     </section>
   </main>
@@ -254,9 +287,9 @@ uv run uvicorn app.main:app --port 8000</code></pre>
       <a class="brand" href="#top"><img src="img/icon-64.png" alt="" width="22" height="22"><span>Scholia</span></a>
       <p>Made for people who read too many papers.</p>
       <ul class="footer__links">
-        <li><a href="https://github.com/DragMaid/PDFOrganizer">Source</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer/releases">Releases</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer/blob/main/LICENSE">MIT License</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia">Source</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia/releases">Releases</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia/blob/main/LICENSE">MIT License</a></li>
       </ul>
     </div>
   </footer>

@@ -6,11 +6,11 @@
 
 **Read papers together.** Comment in the margins, ask AI about any passage, and keep your group's library in sync.
 
-[![Release](https://img.shields.io/github/v/release/DragMaid/PDFOrganizer?style=flat-square&color=2f6fed&include_prereleases&sort=semver&label=release)](https://github.com/DragMaid/PDFOrganizer/releases/latest)
+[![Release](https://img.shields.io/github/v/release/KatoVu/Scholia?style=flat-square&color=2f6fed&include_prereleases&sort=semver&label=release)](https://github.com/KatoVu/Scholia/releases/latest)
 ![Platforms](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
-[**Download**](https://github.com/DragMaid/PDFOrganizer/releases/latest) · [Website](https://pdforganizer.pbh-dev.tech) · [Features](docs/features.md)
+[**Download**](https://github.com/KatoVu/Scholia/releases/latest) · [Website](https://pdforganizer.pbh-dev.tech) · [Features](docs/features.md)
 
 <br />
 
@@ -35,7 +35,7 @@
 | macOS | `Scholia-…-macos-universal.dmg` |
 | Windows | `Scholia-…-windows-x64.zip` |
 
-Get them from the [latest release](https://github.com/DragMaid/PDFOrganizer/releases/latest). Scholia tells you when a new version is out.
+Get them from the [latest release](https://github.com/KatoVu/Scholia/releases/latest). Scholia tells you when a new version is out.
 
 The macOS build isn't notarized yet: the first time, allow it under **System Settings › Privacy & Security**.
 
