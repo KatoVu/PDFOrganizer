@@ -37,7 +37,7 @@ def http_client() -> httpx.Client:
     return httpx.Client(
         timeout=15.0,
         transport=transport,
-        headers={"User-Agent": "PDFOrganizer (+https://github.com/KatoVu/PDFOrganizer)"},
+        headers={"User-Agent": "Scholia (+https://github.com/KatoVu/Scholia)"},
         follow_redirects=True,
     )
 

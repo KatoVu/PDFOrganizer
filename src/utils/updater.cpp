@@ -22,7 +22,7 @@
 namespace {
 
 const char* kLatestUrl =
-    "https://api.github.com/repos/KatoVu/PDFOrganizer/releases/latest";
+    "https://api.github.com/repos/KatoVu/Scholia/releases/latest";
 
 bool s_relaunch = false;
 

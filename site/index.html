@@ -32,7 +32,7 @@
       <ul class="topbar__links">
         <li><a href="#features">Features</a></li>
         <li><a href="#self-host">Self-host</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer" class="topbar__gh">
+        <li><a href="https://github.com/KatoVu/Scholia" class="topbar__gh">
           <svg class="icon" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
       </ul>
       <a class="btn btn--small" href="#download">Download</a>
@@ -46,13 +46,13 @@
         <h1>Read papers<br> together.</h1>
         <p class="hero__lede">Comment in the margins, ask AI about any passage, and keep your group's library in sync. Point it at a folder and everyone gets the same papers, tags and discussion.</p>
         <div class="hero__actions">
-          <a class="btn btn--primary" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-download="auto">
+          <a class="btn btn--primary" href="https://github.com/KatoVu/Scholia/releases/latest" data-download="auto">
             <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>
             <span data-download-label>Download</span>
           </a>
           <a class="btn btn--ghost" href="#download">All platforms</a>
         </div>
-        <p class="hero__meta"><span data-release-meta>Free and open source · Linux, macOS, Windows</span> · <a href="https://github.com/DragMaid/PDFOrganizer">Source on GitHub</a></p>
+        <p class="hero__meta"><span data-release-meta>Free and open source · Linux, macOS, Windows</span> · <a href="https://github.com/KatoVu/Scholia">Source on GitHub</a></p>
       </div>
 
       <div class="wrap wrap--wide">
@@ -232,7 +232,7 @@
           <h2 id="selfhost-h">Your server, your papers.</h2>
           <p>Everything shared goes through a small FastAPI service backed by Postgres and Backblaze B2. The desktop app never holds a database password or a storage key; it only knows a server address and a sign-in token.</p>
           <p>Working solo? Reading, marks, folders, tags and search all work without an account, and AI help needs none either. Sign in only when you want to share.</p>
-          <a class="link-arrow" href="https://github.com/DragMaid/PDFOrganizer/blob/main/backend/README.md">Backend setup guide
+          <a class="link-arrow" href="https://github.com/KatoVu/Scholia/blob/main/backend/README.md">Backend setup guide
             <svg class="icon" aria-hidden="true"><use href="img/icons.svg#arrow-right"/></svg></a>
         </div>
         <div class="code" role="group" aria-label="Running the backend">
@@ -241,7 +241,7 @@
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#copy"/></svg><span>Copy</span>
             </button>
           </div>
-<pre id="code-backend"><code><span class="c"># in PDFOrganizer/backend</span>
+<pre id="code-backend"><code><span class="c"># in Scholia/backend</span>
 uv sync
 cp .env.example .env
 <span class="c"># edit .env: JWT secret, B2 keys</span>
@@ -261,23 +261,23 @@ uv run uvicorn app.main:app --port 8000</code></pre>
           <li class="platform" data-platform="linux">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#linux"/></svg>
             <div class="platform__name"><strong>Linux</strong><span>AppImage · x86_64</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="linux-x86_64.AppImage">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="linux-x86_64.AppImage">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
           <li class="platform" data-platform="mac">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#apple"/></svg>
             <div class="platform__name"><strong>macOS</strong><span>Disk image · Apple silicon &amp; Intel</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="macos-universal.dmg">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="macos-universal.dmg">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
           <li class="platform" data-platform="windows">
             <svg class="platform__mark" aria-hidden="true"><use href="img/icons.svg#windows"/></svg>
             <div class="platform__name"><strong>Windows</strong><span>Zip · x64</span></div>
-            <a class="btn btn--small" href="https://github.com/DragMaid/PDFOrganizer/releases/latest" data-asset="windows-x64.zip">
+            <a class="btn btn--small" href="https://github.com/KatoVu/Scholia/releases/latest" data-asset="windows-x64.zip">
               <svg class="icon" aria-hidden="true"><use href="img/icons.svg#download"/></svg>Download</a>
           </li>
         </ul>
-        <p class="download__note">The macOS build isn't notarized yet. The first time you open it, allow it under <strong>System Settings › Privacy &amp; Security</strong>. Prefer to build it yourself? <a href="https://github.com/DragMaid/PDFOrganizer/blob/main/docs/building.md">Build from source</a>.</p>
+        <p class="download__note">The macOS build isn't notarized yet. The first time you open it, allow it under <strong>System Settings › Privacy &amp; Security</strong>. Prefer to build it yourself? <a href="https://github.com/KatoVu/Scholia/blob/main/docs/building.md">Build from source</a>.</p>
       </div>
     </section>
   </main>
@@ -287,9 +287,9 @@ uv run uvicorn app.main:app --port 8000</code></pre>
       <a class="brand" href="#top"><img src="img/icon-64.png" alt="" width="22" height="22"><span>Scholia</span></a>
       <p>Made for people who read too many papers.</p>
       <ul class="footer__links">
-        <li><a href="https://github.com/DragMaid/PDFOrganizer">Source</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer/releases">Releases</a></li>
-        <li><a href="https://github.com/DragMaid/PDFOrganizer/blob/main/LICENSE">MIT License</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia">Source</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia/releases">Releases</a></li>
+        <li><a href="https://github.com/KatoVu/Scholia/blob/main/LICENSE">MIT License</a></li>
       </ul>
     </div>
   </footer>

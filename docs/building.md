@@ -3,8 +3,8 @@
 ## Building from source
 
 ```bash
-git clone https://github.com/DragMaid/PDFOrganizer.git
-cd PDFOrganizer
+git clone https://github.com/KatoVu/Scholia.git
+cd Scholia
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ./build/Scholia
