@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QUuid>
 
+#include <utility>
+
 AnnotationStore::AnnotationStore(DatabaseManager* db, ApiClient* api, QObject* parent)
     : QObject(parent)
     , m_db(db)
@@ -465,10 +467,18 @@ void AnnotationStore::store(const QString& fileUuid, const ApiNote& note, const 
     a.fileUuid = fileUuid;
     a.parentServerId = note.parentId;
     a.parentClientId = note.parentId >= 0 ? m_db->annotationIdForServer(note.parentId) : QString();
-    a.kind = note.kind;
-    a.page = note.page;
-    a.geometry = Annotation::geometryFromJson(note.geometry);
-    a.quote = note.quote;
+    // Anchors never change on the server, so a copy without one comes from a server too old to keep it.
+    if (a.isValid() && a.isAnchored() && note.page < 0) {
+        static bool warned = false;
+        if (!std::exchange(warned, true))
+            emit problem(tr("The server is out of date and does not keep where comments are on the page. "
+                            "They stay on this computer, but the group sees them without their passage."));
+    } else {
+        a.kind = note.kind;
+        a.page = note.page;
+        a.geometry = Annotation::geometryFromJson(note.geometry);
+        a.quote = note.quote;
+    }
     a.color = note.color;
     a.body = note.body;
     a.authorId = note.authorId;
