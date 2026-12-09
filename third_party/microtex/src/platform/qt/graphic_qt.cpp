@@ -296,7 +296,7 @@ void Graphics2D_qt::drawChar(wchar_t c, float x, float y) {
 
 void Graphics2D_qt::drawText(const std::wstring& t, float x, float y) {
 
-  // PDF Organizer: fonts here are about one unit tall under a scaled painter, a size at
+  // Scholia: fonts here are about one unit tall under a scaled painter, a size at
   // which Qt 6 drops glyphs. Draw at a thousand times the size, a thousandth the scale.
   QFont font = _font->getQFont();
   font.setPixelSize(qMax(1, qRound(font.pointSizeF() * 1000)));

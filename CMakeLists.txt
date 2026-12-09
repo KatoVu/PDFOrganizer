@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PDFOrganizer VERSION 1.5.0 LANGUAGES CXX)
+project(Scholia VERSION 1.5.0 LANGUAGES CXX)
 
 # The release workflow passes the tag's version; the updater compares it with GitHub's latest.
 set(PDFORG_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string compiled into the app")
@@ -181,12 +181,12 @@ elseif(APPLE)
 endif()
 
 # ── Executable ────────────────────────────────────────────────────────────────
-add_executable(PDFOrganizer ${SOURCES} ${HEADERS})
+add_executable(Scholia ${SOURCES} ${HEADERS})
 
-target_include_directories(PDFOrganizer PRIVATE src)
-target_compile_definitions(PDFOrganizer PRIVATE PDFORG_VERSION="${PDFORG_VERSION}")
+target_include_directories(Scholia PRIVATE src)
+target_compile_definitions(Scholia PRIVATE PDFORG_VERSION="${PDFORG_VERSION}")
 
-target_link_libraries(PDFOrganizer PRIVATE
+target_link_libraries(Scholia PRIVATE
     Qt6::Core
     Qt6::Widgets
     Qt6::Sql
@@ -199,15 +199,15 @@ target_link_libraries(PDFOrganizer PRIVATE
 
 # ── Platform-specific ─────────────────────────────────────────────────────────
 if(WIN32)
-    set_target_properties(PDFOrganizer PROPERTIES WIN32_EXECUTABLE TRUE)
+    set_target_properties(Scholia PROPERTIES WIN32_EXECUTABLE TRUE)
 elseif(APPLE)
-    # The custom plist lists PDF as a document type, so Finder offers "Open With" PDFOrganizer.
-    set_target_properties(PDFOrganizer PROPERTIES
+    # The custom plist lists PDF as a document type, so Finder offers "Open With" Scholia.
+    set_target_properties(Scholia PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/resources/macos/Info.plist.in
         MACOSX_BUNDLE_ICON_FILE app.icns
-        MACOSX_BUNDLE_GUI_IDENTIFIER app.pdforganizer.PDFOrganizer
-        MACOSX_BUNDLE_BUNDLE_NAME PDFOrganizer
+        MACOSX_BUNDLE_GUI_IDENTIFIER app.scholia.Scholia
+        MACOSX_BUNDLE_BUNDLE_NAME Scholia
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PDFORG_VERSION}
         MACOSX_BUNDLE_BUNDLE_VERSION ${PDFORG_VERSION}
     )
@@ -289,4 +289,4 @@ if(BUILD_UPDATER_TEST)
 endif()
 
 # ── Install ───────────────────────────────────────────────────────────────────
-install(TARGETS PDFOrganizer DESTINATION bin)
+install(TARGETS Scholia DESTINATION bin)

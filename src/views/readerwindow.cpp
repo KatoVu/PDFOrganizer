@@ -197,7 +197,7 @@ void ReaderWindow::showStart()
 {
     refreshRecent();
     m_stack->setCurrentWidget(m_start);
-    setWindowTitle(tr("PDF Organizer"));
+    setWindowTitle(tr("Scholia"));
     emit currentPaneChanged(nullptr);
 }
 
@@ -349,7 +349,7 @@ void ReaderWindow::applyFocusMode(bool on)
 void ReaderWindow::updateTitle()
 {
     ReaderPane* pane = paneAt(m_tabs->currentIndex());
-    setWindowTitle(pane ? tr("%1 — PDF Organizer").arg(pane->title()) : tr("PDF Organizer"));
+    setWindowTitle(pane ? tr("%1 — Scholia").arg(pane->title()) : tr("Scholia"));
 }
 
 void ReaderWindow::closeEvent(QCloseEvent* event)

@@ -34,7 +34,7 @@ A folder on disk becomes a group. The files stay ordinary PDFs on each member's 
 
 ## Brand Commitments
 
-- Name: PDF Organizer.
+- Name: Scholia.
 - The existing dark theme (`#1e2024` ground, `#27292e` surfaces, `#4d8eff` accent) is the look; new surfaces extend it rather than replace it.
 
 ## Product Principles

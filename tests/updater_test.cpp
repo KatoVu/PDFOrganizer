@@ -125,11 +125,11 @@ int main(int argc, char** argv)
     check(!Updater::isNewer("v1.1.9", "1.2.0"), "older is not newer");
     check(!Updater::isNewer("v1.3.0-beta", "1.2.0"), "a prerelease tag is ignored");
     check(!Updater::isNewer("v9.0.0", "dev-abc1234"), "a dev build never updates");
-    const QByteArray sums = QByteArray(64, 'a') + "  PDFOrganizer-v1.3.0-windows-x64.zip\n"
-                          + QByteArray(64, 'B') + " *PDFOrganizer-v1.3.0-linux-x86_64.AppImage\n";
-    check(Updater::checksumFor(sums, "PDFOrganizer-v1.3.0-windows-x64.zip") == QByteArray(64, 'a'),
+    const QByteArray sums = QByteArray(64, 'a') + "  Scholia-v1.3.0-windows-x64.zip\n"
+                          + QByteArray(64, 'B') + " *Scholia-v1.3.0-linux-x86_64.AppImage\n";
+    check(Updater::checksumFor(sums, "Scholia-v1.3.0-windows-x64.zip") == QByteArray(64, 'a'),
           "checksum found by name");
-    check(Updater::checksumFor(sums, "PDFOrganizer-v1.3.0-linux-x86_64.AppImage")
+    check(Updater::checksumFor(sums, "Scholia-v1.3.0-linux-x86_64.AppImage")
               == QByteArray(64, 'b'),
           "binary-mode marker stripped, hex lowercased");
     check(Updater::checksumFor(sums, "missing.dmg").isEmpty(), "missing name gives nothing");
@@ -148,48 +148,48 @@ int main(int argc, char** argv)
     const QString sys = qEnvironmentVariable("SystemRoot") + "\\System32\\";
     // A real exe with no Qt dependency stands in for the running app.
     QDir().mkpath(target);
-    check(QFile::copy(sys + "PING.EXE", target + "/PDFOrganizer.exe"), "fake app installed");
+    check(QFile::copy(sys + "PING.EXE", target + "/Scholia.exe"), "fake app installed");
     writeFile(target + "/platforms/qwindows.dll", "old dll");
-    running.start(target + "/PDFOrganizer.exe", {"-n", "60", "127.0.0.1"});
+    running.start(target + "/Scholia.exe", {"-n", "60", "127.0.0.1"});
     check(running.waitForStarted(), "old exe is running");
-    writeFile(root + "/stage/PDFOrganizer.exe", "new exe");
+    writeFile(root + "/stage/Scholia.exe", "new exe");
     writeFile(root + "/stage/platforms/qwindows.dll", "new dll");
     writeFile(root + "/stage/added.txt", "added");
     check(runTool(sys + "tar.exe", {"-a", "-cf", root + "/asset.zip", "-C", root + "/stage", "."}),
           "zip built");
     asset = readFile(root + "/asset.zip");
     verifyInstalled = [&]() {
-        check(readFile(target + "/PDFOrganizer.exe") == "new exe", "running exe replaced");
+        check(readFile(target + "/Scholia.exe") == "new exe", "running exe replaced");
         check(readFile(target + "/platforms/qwindows.dll") == "new dll", "subfolder file replaced");
         check(readFile(target + "/added.txt") == "added", "new file added");
-        check(QFile::exists(target + "/PDFOrganizer.exe.old"), "old exe set aside");
+        check(QFile::exists(target + "/Scholia.exe.old"), "old exe set aside");
         running.kill();
         running.waitForFinished();
         Updater::cleanupOldFiles(target);
-        check(!QFile::exists(target + "/PDFOrganizer.exe.old")
+        check(!QFile::exists(target + "/Scholia.exe.old")
                   && !QFile::exists(target + "/platforms/qwindows.dll.old"),
               "cleanup removes set-aside files");
     };
 #elif defined(Q_OS_MACOS)
     out << "install over a macOS bundle" << Qt::endl;
-    target = root + "/Applications/PDFOrganizer.app";
-    writeFile(target + "/Contents/MacOS/PDFOrganizer", "old app");
-    writeFile(root + "/stage/PDFOrganizer.app/Contents/MacOS/PDFOrganizer", "new app");
+    target = root + "/Applications/Scholia.app";
+    writeFile(target + "/Contents/MacOS/Scholia", "old app");
+    writeFile(root + "/stage/Scholia.app/Contents/MacOS/Scholia", "new app");
     // Built the way release.yml builds the real one.
-    check(runTool("hdiutil", {"create", "-volname", "PDFOrganizer", "-srcfolder",
-                              root + "/stage/PDFOrganizer.app", "-ov", "-format", "UDZO",
+    check(runTool("hdiutil", {"create", "-volname", "Scholia", "-srcfolder",
+                              root + "/stage/Scholia.app", "-ov", "-format", "UDZO",
                               root + "/asset.dmg"}),
           "dmg built");
     asset = readFile(root + "/asset.dmg");
     verifyInstalled = [&]() {
-        check(readFile(target + "/Contents/MacOS/PDFOrganizer") == "new app", "bundle replaced");
+        check(readFile(target + "/Contents/MacOS/Scholia") == "new app", "bundle replaced");
         check(QFileInfo::exists(target + ".old"), "old bundle set aside");
         Updater::cleanupOldFiles(target);
         check(!QFileInfo::exists(target + ".old"), "cleanup removes the old bundle");
     };
 #else
     out << "install over a Linux AppImage" << Qt::endl;
-    target = root + "/PDFOrganizer.AppImage";
+    target = root + "/Scholia.AppImage";
     writeFile(target, "old appimage");
     QFile::setPermissions(target, QFile::ReadOwner | QFile::WriteOwner);
     asset = "#!/bin/sh\necho new\n";
@@ -203,7 +203,7 @@ int main(int argc, char** argv)
     // ── Serve it ───────────────────────────────────────────────────────────
     FakeGitHub server;
     check(server.listen(QHostAddress::LocalHost), "fake GitHub listening");
-    const QString assetName = "PDFOrganizer-v1.3.0" + Updater::assetSuffix();
+    const QString assetName = "Scholia-v1.3.0" + Updater::assetSuffix();
     QJsonArray assets;
     assets.append(QJsonObject{{"name", assetName},
                               {"browser_download_url", QString(server.url("/asset"))}});
@@ -218,7 +218,7 @@ int main(int argc, char** argv)
         + assetName.toUtf8() + "\n";
     qputenv("PDFORG_UPDATE_URL", server.url("/latest"));
     const QByteArray before = readFile(target.endsWith(".app")
-                                           ? target + "/Contents/MacOS/PDFOrganizer"
+                                           ? target + "/Contents/MacOS/Scholia"
                                            : (QFileInfo(target).isDir()
                                                   ? target + "/platforms/qwindows.dll"
                                                   : target));
@@ -234,7 +234,7 @@ int main(int argc, char** argv)
     const QString bad = outcome(u, [&]() { u.downloadAndInstall(); });
     check(bad.contains("checksum"), "bad checksum refused (" + bad + ")");
     check(readFile(target.endsWith(".app")
-                       ? target + "/Contents/MacOS/PDFOrganizer"
+                       ? target + "/Contents/MacOS/Scholia"
                        : (QFileInfo(target).isDir() ? target + "/platforms/qwindows.dll"
                                                     : target))
               == before,
