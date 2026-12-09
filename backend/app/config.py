@@ -34,6 +34,18 @@ class Settings(BaseSettings):
     b2_api_url: str = "https://api.backblazeb2.com"
     max_upload_bytes: int = 200 * 1024 * 1024
 
+    # ── AI help (Gemini) ──────────────────────────────────────────────────────
+    # Empty key = AI help is off and its endpoints answer 503.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_seconds: float = 90.0
+    ai_requests_per_hour: int = 60
+
+    # ── Paper metadata ────────────────────────────────────────────────────────
+    # Sent to OpenAlex so its operators can reach whoever runs this server.
+    openalex_mailto: str = ""
+    semantic_scholar_api_key: str = ""
+
     # ── Misc ──────────────────────────────────────────────────────────────────
     cors_origins: list[str] = Field(default_factory=list)
 

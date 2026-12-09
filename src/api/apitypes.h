@@ -1,7 +1,9 @@
 #pragma once
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QUrl>
 #include <QStringList>
 
 /**
@@ -151,9 +153,85 @@ struct ApiNote
     /// True when the signed-in user wrote this note. Only then may the client
     /// offer Edit/Delete — the backend enforces the same rule regardless.
     bool      editable = false;
+    QString   clientId;
+    int       parentId = -1;
+    QString   kind = QStringLiteral("note");
+    int       page = -1;
+    QJsonArray geometry;     ///< polygons of [x, y] page fractions
+    QString   quote;
+    QString   color;
+    bool      resolved = false;
+    bool      anchorCurrent = true;
+    bool      ai = false;
+    qint64    rev = 0;
+    bool      deleted = false;
 
     [[nodiscard]] bool isValid() const { return id >= 0; }
     static ApiNote fromJson(const QJsonObject& obj);
+};
+
+struct ApiPaper
+{
+    int         fileId = -1;
+    QString     doi;
+    QString     arxivId;
+    QString     title;
+    QStringList authors;
+    int         year = 0;
+    QString     venue;
+    QString     abstract;
+    QString     url;
+    QString     workType;
+    QString     openalexId;
+    int         citedByCount = -1;
+    QString     source;
+    bool        edited = false;
+
+    [[nodiscard]] bool isValid() const { return !title.isEmpty(); }
+    /// "Vaswani et al., 2017" style, or the title when there are no authors.
+    [[nodiscard]] QString shortCitation() const;
+    QJsonObject toJson() const;
+    static ApiPaper fromJson(const QJsonObject& obj);
+};
+
+struct ApiGraphNode
+{
+    QString id;   ///< OpenAlex id ("W…") or "s2:" + a Semantic Scholar id
+    QString doi;
+    QString title;
+    int     year = 0;
+    QString firstAuthor;
+    int     citedByCount = 0;
+    int     fileId = -1;        ///< the group's listing, when the group has it
+    int     citedByGroup = 0;   ///< how many of the group's papers cite it
+
+    /// "Vaswani 2017", or the start of the title.
+    [[nodiscard]] QString label() const;
+    /// Where to read about it online.
+    [[nodiscard]] QUrl link() const;
+    static ApiGraphNode fromJson(const QJsonObject& obj);
+};
+
+struct ApiGraph
+{
+    ApiGraphNode        paper;
+    QList<ApiGraphNode> references;
+    QList<ApiGraphNode> citedBy;
+    static ApiGraph fromJson(const QJsonObject& obj);
+};
+
+struct ApiMissing
+{
+    QList<ApiGraphNode> papers;
+    int                 considered = 0;
+    int                 total = 0;
+    static ApiMissing fromJson(const QJsonObject& obj);
+};
+
+struct ApiViewer
+{
+    int     userId = -1;
+    QString name;
 };
 
 struct ApiSyncStatus

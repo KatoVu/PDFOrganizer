@@ -2,6 +2,8 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QDateTime>
+#include <QJsonObject>
+#include "models/annotation.h"
 #include "models/pdffile.h"
 
 /**
@@ -16,7 +18,8 @@
  *   folders      (id, path)                  – watched roots on this machine
  *   tags         (id, name)                  – local mirror of the tag vocabulary
  *   pdf_files    (id, path, folder_path, file_name, file_size, last_modified,
- *                 last_opened, page_count)   – scan results
+ *                 last_opened, page_count,
+ *                 last_page, zoom)           – scan results, reader position
  *   pdf_tags     (pdf_id, tag_id)            – many-to-many join
  *   settings     (key, value)                – preferences and the saved session
  *   file_hashes  (path, content_hash, …)     – so a file is hashed once, not
@@ -28,6 +31,15 @@
  *                                              said it landed. See below.
  *   folder_groups(folder_path, group_id)     – directory → the backend group
  *                                              holding the PDFs directly in it
+ *   annotations  (client_id, server_id, file_uuid, …, sync_state)
+ *                                            – notes, replies and page marks:
+ *                                              the server's mirrored, plus
+ *                                              local ones not sent yet
+ *   paper_local  (file_uuid, json)          – paper details as last fetched
+ *   ai_local     (file_uuid, kind, role, text) – AI summary and chat, kept
+ *                                              on this machine only
+ *   annotation_cursors(group_id, remote_file_id, last_rev)
+ *                                            – how far each file has synced
  *   pending_tag_ops(folder_path, op, tag_name, new_name)
  *                                            – a create/rename/delete of a tag
  *                                              *name* made while folder_path
@@ -77,17 +89,78 @@ public:
     bool            renameFilePath(const QString& oldPath, const QString& newPath);
     bool            updateLastOpened(const QString& filePath, const QDateTime& dt);
 
+    struct AiLine
+    {
+        QString   kind;   ///< "summary" or "chat"
+        QString   role;   ///< "user" or "model"
+        QString   text;
+        QDateTime createdAt;
+    };
+
+    struct ReadingPosition
+    {
+        int   page = 0;
+        qreal zoom = 0;   ///< 0 = fit width
+        bool  saved = false;
+    };
+    ReadingPosition readingPosition(const QString& filePath) const;
+    bool            saveReadingPosition(const QString& filePath, const ReadingPosition& position);
+
+    struct Bookmark
+    {
+        int     page = 0;
+        QString title;
+    };
+    /// A file's bookmarks in page order. Kept on this machine only.
+    QList<Bookmark> bookmarks(const QString& filePath) const;
+    bool            saveBookmark(const QString& filePath, const Bookmark& bookmark);
+    bool            removeBookmark(const QString& filePath, int page);
+
     // ── Tag assignments ───────────────────────────────────────────────────────
     bool            setFileTags (int fileId, const QStringList& tags);
     QStringList     getFileTags (int fileId)            const;
     bool            setPendingTags(int fileId, bool pending);
     QList<int>      getFilesWithPendingTags() const;
 
-    // ── Pending Notes ─────────────────────────────────────────────────────────
-    bool            savePendingNote(int fileId, const QString& body);
-    QStringList     getPendingNotes(int fileId) const;
-    bool            clearPendingNotes(int fileId);
-    QList<int>      getFilesWithPendingNotes() const;
+    // ── Library text ──────────────────────────────────────────────────────────
+    /// Whether this SQLite has FTS5; without it text search scans with LIKE.
+    bool              hasFullTextIndex() const { return m_fullText; }
+    /// The content hash a file's text was indexed under, and the size/mtime
+    /// stamp it was hashed at.
+    QPair<QString, QString> textHash(const QString& path) const;
+    bool              setTextHash(const QString& path, const QString& hash, const QString& stamp);
+    bool              isTextIndexed(const QString& hash) const;
+    /// Replace the text kept for @p hash, one entry per page.
+    bool              storePageText(const QString& hash, const QStringList& pages);
+    /// Files with a page holding every word of @p query (as word prefixes).
+    QStringList       pathsMatchingText(const QString& query, int limit = 1000) const;
+    /// The indexed text of @p hash, one entry per page; empty if not indexed.
+    QStringList       pageText(const QString& hash) const;
+    /// Drop text no file points at any more.
+    void              pruneText();
+
+    // ── Paper details, as last fetched ────────────────────────────────────────
+    QJsonObject       paperCache(const QString& fileUuid) const;
+    bool              setPaperCache(const QString& fileUuid, const QJsonObject& json);
+
+    // ── AI conversations (local and private) ──────────────────────────────────
+    QList<AiLine>     aiLines(const QString& fileUuid) const;
+    bool              addAiLine(const QString& fileUuid, const AiLine& line);
+    bool              clearAiLines(const QString& fileUuid, const QString& kind);
+
+    // ── Annotations ───────────────────────────────────────────────────────────
+    /// Local file ids with notes or marks still waiting to reach the server.
+    QList<int>        getFilesWithPendingNotes() const;
+    bool              saveAnnotation(const Annotation& annotation);
+    Annotation        annotation(const QString& clientId) const;
+    QString           annotationIdForServer(int serverId) const;
+    QList<Annotation> annotationsForFile(const QString& fileUuid) const;
+    /// Drop a row and its replies outright (no tombstone).
+    bool              removeAnnotation(const QString& clientId);
+    QStringList       filesWithPendingAnnotations() const;
+    /// Highest server rev already applied for a group's file.
+    qint64            annotationCursor(int groupId, int remoteFileId) const;
+    bool              setAnnotationCursor(int groupId, int remoteFileId, qint64 rev);
 
     // ── Pending tag vocabulary ops ────────────────────────────────────────────
     // Creating, renaming or deleting a tag *name* — as opposed to assigning one
@@ -222,5 +295,6 @@ private:
     int tagId      (const QString& name) const;
 
     QSqlDatabase m_db;
+    bool         m_fullText = false;
     QString      m_connectionName;
 };

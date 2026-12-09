@@ -161,9 +161,39 @@ public:
     /// `knownVersion` is the version the UI last displayed. If the note moved
     /// on since, the call fails with ApiError::StaleNote rather than
     /// overwriting the newer text.
-    void updateNote (int noteId, const QString& body, int knownVersion,
+    void updateNote (int noteId, const QString& body, const QString& color, int knownVersion,
                      Handler<ApiNote> onOk, ErrorHandler onError = {});
     void deleteNote (int noteId, VoidHandler onOk, ErrorHandler onError = {});
+    /// Create from a full payload (anchor, thread, client_id …) as the notes
+    /// endpoint accepts it. Retrying with the same client_id is safe.
+    void createAnnotation(int groupId, int fileId, const QJsonObject& payload,
+                          Handler<ApiNote> onOk, ErrorHandler onError = {});
+    /// Everything that changed after @p sinceRev, deletions included.
+    void listNotesSince(int groupId, int fileId, qint64 sinceRev,
+                        Handler<QList<ApiNote>> onOk, ErrorHandler onError = {});
+    void resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
+                     ErrorHandler onError = {});
+
+    // ── Paper details and references ──────────────────────────────────────────
+    /// The group's details for a file; not_found when nobody looked it up yet.
+    void paper(int groupId, int fileId, Handler<ApiPaper> onOk, ErrorHandler onError = {});
+    /// Look the paper up by whichever identifiers are non-empty.
+    void resolvePaper(int groupId, int fileId, const QString& doi, const QString& arxivId,
+                      const QString& title, Handler<ApiPaper> onOk, ErrorHandler onError = {});
+    void editPaper(int groupId, int fileId, const ApiPaper& paper, Handler<ApiPaper> onOk,
+                   ErrorHandler onError = {});
+    /// "bibtex" or "ris"; @p fileId -1 exports the whole group.
+    void exportReferences(int groupId, const QString& format, int fileId,
+                          Handler<QString> onOk, ErrorHandler onError = {});
+
+    // ── Citation graph ────────────────────────────────────────────────────────
+    void paperGraph(int groupId, int fileId, Handler<ApiGraph> onOk, ErrorHandler onError = {});
+    /// Works the group's papers keep citing that the group doesn't have.
+    void missingPapers(int groupId, Handler<ApiMissing> onOk, ErrorHandler onError = {});
+
+    /// Tell the group which file this user is reading; fileId -1 means none.
+    /// Re-sent automatically after the socket reconnects.
+    void setViewing(int groupId, int fileId);
 
     // ── Sync ──────────────────────────────────────────────────────────────────
     void syncStatus (int groupId, Handler<ApiSyncStatus> onOk,
@@ -181,6 +211,10 @@ public:
     /// but nobody has synced its contents yet.
     void downloadFile(int groupId, int fileId, const QString& localPath,
                       VoidHandler onOk, ErrorHandler onError = {});
+    /// A picture attached to a comment, named <sha256>.<ext> after its file.
+    void uploadImage(int groupId, const QString& localPath, VoidHandler onOk, ErrorHandler onError = {});
+    void downloadImage(int groupId, const QString& name, const QString& localPath,
+                       VoidHandler onOk, ErrorHandler onError = {});
 
     /// SHA-256 of a file's contents — the identity the backend keys files by.
     /// Returns an empty string if the file cannot be read.
@@ -210,6 +244,8 @@ signals:
     /// away. Not emitted for the first connect right after signing in; that
     /// case is already covered by whatever ran the sign-in.
     void backOnline();
+    /// Who is reading a group's file right now, the signed-in user included.
+    void presenceChanged(int groupId, int fileId, const QList<ApiViewer>& viewers);
 
 private:
     using RawHandler = std::function<void(const QJsonDocument&)>;
@@ -247,5 +283,8 @@ private:
     /// emitted) on the reconnect that follows — so the very first connect
     /// after sign-in, which starts with this false, stays silent.
     bool                  m_realtimeWasDown = false;
+    int                   m_viewingGroup = -1;
+    int                   m_viewingFile = -1;
     void connectWebSocket();
+    void sendViewing();
 };

@@ -165,6 +165,18 @@ ApiNote ApiNote::fromJson(const QJsonObject& obj)
     note.createdAt  = parseTimestamp(obj.value(QStringLiteral("created_at")));
     note.updatedAt  = parseTimestamp(obj.value(QStringLiteral("updated_at")));
     note.editable   = obj.value(QStringLiteral("editable")).toBool();
+    note.clientId   = obj.value(QStringLiteral("client_id")).toString();
+    note.parentId   = obj.value(QStringLiteral("parent_id")).toInt(-1);
+    note.kind       = obj.value(QStringLiteral("kind")).toString(QStringLiteral("note"));
+    note.page       = obj.value(QStringLiteral("page")).toInt(-1);
+    note.geometry   = obj.value(QStringLiteral("geometry")).toArray();
+    note.quote      = obj.value(QStringLiteral("quote")).toString();
+    note.color      = obj.value(QStringLiteral("color")).toString();
+    note.resolved   = obj.value(QStringLiteral("resolved_at")).isString();
+    note.anchorCurrent = obj.value(QStringLiteral("anchor_current")).toBool(true);
+    note.ai = obj.value(QStringLiteral("ai")).toBool();
+    note.rev        = obj.value(QStringLiteral("rev")).toInteger();
+    note.deleted    = obj.value(QStringLiteral("deleted")).toBool();
     return note;
 }
 
@@ -224,4 +236,117 @@ ApiServerInfo ApiServerInfo::fromJson(const QJsonObject& obj)
     info.storageConfigured = obj.value(QStringLiteral("storage_configured")).toBool();
     info.registrationOpen  = obj.value(QStringLiteral("registration_open")).toBool(true);
     return info;
+}
+
+ApiPaper ApiPaper::fromJson(const QJsonObject& obj)
+{
+    ApiPaper paper;
+    paper.fileId       = obj.value(QStringLiteral("file_id")).toInt(-1);
+    paper.doi          = obj.value(QStringLiteral("doi")).toString();
+    paper.arxivId      = obj.value(QStringLiteral("arxiv_id")).toString();
+    paper.title        = obj.value(QStringLiteral("title")).toString();
+    for (const QJsonValue& author : obj.value(QStringLiteral("authors")).toArray())
+        paper.authors << author.toString();
+    paper.year         = obj.value(QStringLiteral("year")).toInt();
+    paper.venue        = obj.value(QStringLiteral("venue")).toString();
+    paper.abstract     = obj.value(QStringLiteral("abstract")).toString();
+    paper.url          = obj.value(QStringLiteral("url")).toString();
+    paper.workType     = obj.value(QStringLiteral("work_type")).toString();
+    paper.openalexId   = obj.value(QStringLiteral("openalex_id")).toString();
+    paper.citedByCount = obj.value(QStringLiteral("cited_by_count")).toInt(-1);
+    paper.source       = obj.value(QStringLiteral("source")).toString();
+    paper.edited       = obj.value(QStringLiteral("edited")).toBool();
+    return paper;
+}
+
+QJsonObject ApiPaper::toJson() const
+{
+    const auto orNull = [](const QString& value) { return value.isEmpty() ? QJsonValue() : QJsonValue(value); };
+    return {
+        {QStringLiteral("file_id"), fileId},
+        {QStringLiteral("doi"), orNull(doi)},
+        {QStringLiteral("arxiv_id"), orNull(arxivId)},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("authors"), QJsonArray::fromStringList(authors)},
+        {QStringLiteral("year"), year > 0 ? QJsonValue(year) : QJsonValue()},
+        {QStringLiteral("venue"), orNull(venue)},
+        {QStringLiteral("abstract"), orNull(abstract)},
+        {QStringLiteral("url"), orNull(url)},
+        {QStringLiteral("work_type"), orNull(workType)},
+        {QStringLiteral("openalex_id"), orNull(openalexId)},
+        {QStringLiteral("cited_by_count"), citedByCount},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("edited"), edited},
+    };
+}
+
+static QString surname(const QString& name)
+{
+    const QStringList parts = name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    return parts.isEmpty() ? name : parts.last();
+}
+
+QString ApiPaper::shortCitation() const
+{
+    QString who = title;
+    if (authors.size() == 1)
+        who = surname(authors[0]);
+    else if (authors.size() == 2)
+        who = QStringLiteral("%1 and %2").arg(surname(authors[0]), surname(authors[1]));
+    else if (authors.size() > 2)
+        who = surname(authors[0]) + QStringLiteral(" et al.");
+    return year > 0 ? QStringLiteral("%1, %2").arg(who).arg(year) : who;
+}
+
+ApiGraphNode ApiGraphNode::fromJson(const QJsonObject& obj)
+{
+    ApiGraphNode node;
+    node.id           = obj.value(QStringLiteral("id")).toString();
+    node.doi          = obj.value(QStringLiteral("doi")).toString();
+    node.title        = obj.value(QStringLiteral("title")).toString();
+    node.year         = obj.value(QStringLiteral("year")).toInt();
+    node.firstAuthor  = obj.value(QStringLiteral("first_author")).toString();
+    node.citedByCount = obj.value(QStringLiteral("cited_by_count")).toInt();
+    node.fileId       = obj.value(QStringLiteral("file_id")).toInt(-1);
+    node.citedByGroup = obj.value(QStringLiteral("cited_by_group")).toInt();
+    return node;
+}
+
+QString ApiGraphNode::label() const
+{
+    QString who = surname(firstAuthor);
+    if (who.isEmpty())
+        who = title.section(QLatin1Char(' '), 0, 2);
+    return year > 0 ? QStringLiteral("%1 %2").arg(who).arg(year) : who;
+}
+
+QUrl ApiGraphNode::link() const
+{
+    if (!doi.isEmpty())
+        return QUrl(QStringLiteral("https://doi.org/") + doi);
+    if (id.startsWith(QLatin1String("s2:")))
+        return QUrl(QStringLiteral("https://www.semanticscholar.org/paper/") + id.mid(3));
+    return QUrl(QStringLiteral("https://openalex.org/") + id);
+}
+
+static QList<ApiGraphNode> graphNodes(const QJsonValue& value)
+{
+    QList<ApiGraphNode> nodes;
+    for (const QJsonValue& item : value.toArray())
+        nodes << ApiGraphNode::fromJson(item.toObject());
+    return nodes;
+}
+
+ApiGraph ApiGraph::fromJson(const QJsonObject& obj)
+{
+    return {ApiGraphNode::fromJson(obj.value(QStringLiteral("paper")).toObject()),
+            graphNodes(obj.value(QStringLiteral("references"))),
+            graphNodes(obj.value(QStringLiteral("cited_by")))};
+}
+
+ApiMissing ApiMissing::fromJson(const QJsonObject& obj)
+{
+    return {graphNodes(obj.value(QStringLiteral("papers"))),
+            obj.value(QStringLiteral("papers_considered")).toInt(),
+            obj.value(QStringLiteral("papers_total")).toInt()};
 }

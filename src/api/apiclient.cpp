@@ -65,6 +65,8 @@ void ApiClient::connectWebSocket() {
       QJsonDocument doc(auth);
       m_webSocket->sendTextMessage(
           QString::fromUtf8(doc.toJson(QJsonDocument::Compact)));
+      if (m_viewingFile >= 0)
+        sendViewing();
 
       // Only a genuine reconnect after a drop is news; the first connect
       // right after signing in has nothing queued that sign-in isn't already
@@ -84,6 +86,21 @@ void ApiClient::connectWebSocket() {
                   QJsonDocument::fromJson(msg.toUtf8());
               if (!doc.isObject()) {
                 emit syncNeeded();
+                return;
+              }
+
+              if (doc.object().value(QStringLiteral("type")).toString() ==
+                  QLatin1String("presence")) {
+                QList<ApiViewer> viewers;
+                for (const QJsonValue &v :
+                     doc.object().value(QStringLiteral("viewers")).toArray()) {
+                  viewers.append({v.toObject().value(QStringLiteral("user_id")).toInt(-1),
+                                  v.toObject().value(QStringLiteral("name")).toString()});
+                }
+                emit presenceChanged(
+                    doc.object().value(QStringLiteral("group_id")).toInt(-1),
+                    doc.object().value(QStringLiteral("file_id")).toInt(-1),
+                    viewers);
                 return;
               }
 
@@ -210,7 +227,11 @@ void ApiClient::send(const QByteArray &method, const QString &path,
 
 void ApiClient::dispatch(const PendingRequest &request) {
   QNetworkRequest netRequest(resolve(request.path));
-  netRequest.setTransferTimeout(kTimeoutMs);
+  // An AI answer or a first citation graph can take a while and sends nothing
+  // until it is done.
+  const bool slow = request.path.contains(QLatin1String("/ai/")) ||
+                    request.path.endsWith(QLatin1String("/graph"));
+  netRequest.setTransferTimeout(slow ? 3 * kTimeoutMs : kTimeoutMs);
   netRequest.setRawHeader("Accept", "application/json");
   if (request.hasBody) {
     netRequest.setHeader(QNetworkRequest::ContentTypeHeader,
@@ -718,9 +739,12 @@ void ApiClient::createNote(int groupId, int fileId, const QString &body,
       std::move(onError));
 }
 
-void ApiClient::updateNote(int noteId, const QString &body, int knownVersion,
-                           Handler<ApiNote> onOk, ErrorHandler onError) {
+void ApiClient::updateNote(int noteId, const QString &body, const QString &color,
+                           int knownVersion, Handler<ApiNote> onOk,
+                           ErrorHandler onError) {
   QJsonObject payload{{QStringLiteral("body"), body}};
+  if (!color.isEmpty())
+    payload.insert(QStringLiteral("color"), color);
   if (knownVersion > 0)
     payload.insert(QStringLiteral("version"), knownVersion);
 
@@ -741,6 +765,158 @@ void ApiClient::deleteNote(int noteId, VoidHandler onOk, ErrorHandler onError) {
           onOk();
       },
       std::move(onError));
+}
+
+void ApiClient::createAnnotation(int groupId, int fileId,
+                                 const QJsonObject &payload,
+                                 Handler<ApiNote> onOk, ErrorHandler onError) {
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/notes").arg(groupId).arg(fileId),
+      payload, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiNote::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::listNotesSince(int groupId, int fileId, qint64 sinceRev,
+                               Handler<QList<ApiNote>> onOk,
+                               ErrorHandler onError) {
+  send(
+      "GET",
+      QStringLiteral("/groups/%1/files/%2/notes?since=%3")
+          .arg(groupId)
+          .arg(fileId)
+          .arg(sinceRev),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(listFrom<ApiNote>(doc));
+      },
+      std::move(onError));
+}
+
+void ApiClient::resolveNote(int noteId, bool resolved, Handler<ApiNote> onOk,
+                            ErrorHandler onError) {
+  send(
+      "POST", QStringLiteral("/notes/%1/resolve").arg(noteId),
+      QJsonObject{{QStringLiteral("resolved"), resolved}}, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiNote::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::paper(int groupId, int fileId, Handler<ApiPaper> onOk,
+                      ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/files/%2/paper").arg(groupId).arg(fileId),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::resolvePaper(int groupId, int fileId, const QString &doi,
+                             const QString &arxivId, const QString &title,
+                             Handler<ApiPaper> onOk, ErrorHandler onError) {
+  QJsonObject body;
+  if (!doi.isEmpty())
+    body[QStringLiteral("doi")] = doi;
+  if (!arxivId.isEmpty())
+    body[QStringLiteral("arxiv_id")] = arxivId;
+  if (!title.isEmpty())
+    body[QStringLiteral("title")] = title;
+  send(
+      "POST",
+      QStringLiteral("/groups/%1/files/%2/paper/resolve").arg(groupId).arg(fileId),
+      body, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::editPaper(int groupId, int fileId, const ApiPaper &paper,
+                          Handler<ApiPaper> onOk, ErrorHandler onError) {
+  QJsonObject body = paper.toJson();
+  for (const char *serverOwned :
+       {"file_id", "work_type", "openalex_id", "cited_by_count", "source", "edited"})
+    body.remove(QLatin1String(serverOwned));
+  send(
+      "PUT", QStringLiteral("/groups/%1/files/%2/paper").arg(groupId).arg(fileId),
+      body, true,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiPaper::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::exportReferences(int groupId, const QString &format, int fileId,
+                                 Handler<QString> onOk, ErrorHandler onError) {
+  QString path = QStringLiteral("/groups/%1/references?format=%2").arg(groupId).arg(format);
+  if (fileId >= 0)
+    path += QStringLiteral("&file_id=%1").arg(fileId);
+  send(
+      "GET", path, {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(objectFrom(doc).value(QStringLiteral("text")).toString());
+      },
+      std::move(onError));
+}
+
+void ApiClient::paperGraph(int groupId, int fileId, Handler<ApiGraph> onOk,
+                           ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/files/%2/graph").arg(groupId).arg(fileId),
+      {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiGraph::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::missingPapers(int groupId, Handler<ApiMissing> onOk,
+                              ErrorHandler onError) {
+  send(
+      "GET", QStringLiteral("/groups/%1/missing").arg(groupId), {}, false,
+      [onOk](const QJsonDocument &doc) {
+        if (onOk)
+          onOk(ApiMissing::fromJson(objectFrom(doc)));
+      },
+      std::move(onError));
+}
+
+void ApiClient::setViewing(int groupId, int fileId) {
+  if (groupId == m_viewingGroup && fileId == m_viewingFile)
+    return;
+  m_viewingGroup = fileId >= 0 ? groupId : -1;
+  m_viewingFile = fileId;
+  sendViewing();
+}
+
+void ApiClient::sendViewing() {
+  if (!isRealtimeConnected())
+    return;
+  QJsonObject message;
+  if (m_viewingFile >= 0) {
+    message[QStringLiteral("type")] = QStringLiteral("viewing");
+    message[QStringLiteral("group_id")] = m_viewingGroup;
+    message[QStringLiteral("file_id")] = m_viewingFile;
+  } else {
+    message[QStringLiteral("type")] = QStringLiteral("left");
+  }
+  m_webSocket->sendTextMessage(QString::fromUtf8(
+      QJsonDocument(message).toJson(QJsonDocument::Compact)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -826,6 +1002,74 @@ void ApiClient::uploadFile(int groupId, int fileId, const QString &localPath,
               objectFrom(QJsonDocument::fromJson(payload))));
         }
       });
+}
+
+void ApiClient::uploadImage(int groupId, const QString &localPath,
+                            VoidHandler onOk, ErrorHandler onError) {
+  if (!hasBaseUrl()) {
+    report(onError,
+           ApiError::network(QStringLiteral(
+               "No server address is configured. Set one in Settings.")));
+    return;
+  }
+  auto *file = new QFile(localPath);
+  if (!file->open(QIODevice::ReadOnly)) {
+    const QString reason = file->errorString();
+    delete file;
+    report(onError, ApiError::network(reason));
+    return;
+  }
+  const QString name = QFileInfo(localPath).fileName();
+  auto *multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+  QHttpPart part;
+  part.setHeader(QNetworkRequest::ContentTypeHeader,
+                 QStringLiteral("application/octet-stream"));
+  part.setHeader(QNetworkRequest::ContentDispositionHeader,
+                 QStringLiteral("form-data; name=\"content\"; filename=\"%1\"")
+                     .arg(name));
+  part.setBodyDevice(file);
+  file->setParent(multiPart);
+  multiPart->append(part);
+
+  QNetworkRequest request(resolve(
+      QStringLiteral("/groups/%1/images/%2").arg(groupId).arg(name)));
+  request.setRawHeader("Accept", "application/json");
+  if (!m_accessToken.isEmpty())
+    request.setRawHeader("Authorization", "Bearer " + m_accessToken.toUtf8());
+  request.setTransferTimeout(0);
+
+  QNetworkReply *reply = m_nam.put(request, multiPart);
+  multiPart->setParent(reply);
+  connect(reply, &QNetworkReply::finished, this, [this, reply, onOk, onError]() {
+    reply->deleteLater();
+    const int status =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray payload = reply->readAll();
+    if (status == 0) {
+      report(onError, ApiError::network(reply->errorString()));
+      return;
+    }
+    if (status >= 400) {
+      report(onError, ApiError::fromJson(
+                          status, objectFrom(QJsonDocument::fromJson(payload))));
+      return;
+    }
+    if (onOk)
+      onOk();
+  });
+}
+
+void ApiClient::downloadImage(int groupId, const QString &name,
+                              const QString &localPath, VoidHandler onOk,
+                              ErrorHandler onError) {
+  if (!hasBaseUrl()) {
+    report(onError, ApiError::network(QStringLiteral(
+                        "No server address is configured.")));
+    return;
+  }
+  dispatchDownload(QStringLiteral("/groups/%1/images/%2").arg(groupId).arg(name),
+                   localPath, std::move(onOk), std::move(onError),
+                   /*mayRetry=*/true);
 }
 
 void ApiClient::downloadFile(int groupId, int fileId, const QString &localPath,

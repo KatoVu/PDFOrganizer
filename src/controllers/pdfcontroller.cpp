@@ -50,7 +50,11 @@ void PdfController::openPdf(const QString& filePath)
                 .arg(filePath));
         return;
     }
+    recordOpened(filePath);
+}
 
+void PdfController::recordOpened(const QString& filePath)
+{
     const QDateTime now = QDateTime::currentDateTime();
 
     // Update database

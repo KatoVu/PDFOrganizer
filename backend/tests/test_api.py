@@ -1022,3 +1022,734 @@ def test_every_error_carries_code_and_message(client, alice):
         body = response.json()
         assert set(body) >= {"code", "message"}
         assert isinstance(body["message"], str) and body["message"]
+
+
+# ── Highlights, threads and sync ──────────────────────────────────────────────
+
+QUAD = [[0.1, 0.2], [0.5, 0.2], [0.5, 0.22], [0.1, 0.22]]
+
+
+def highlight(account, url, client_id=None, **extra):
+    payload = {
+        "kind": "highlight",
+        "page": 2,
+        "geometry": [QUAD],
+        "quote": "sparse attention",
+        "client_id": client_id or str(uuid_module.uuid4()),
+        **extra,
+    }
+    response = account.post(url, json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_a_highlight_starts_a_thread_everyone_can_reply_to(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    mark = highlight(alice, url)
+    assert mark["kind"] == "highlight"
+    assert mark["page"] == 2 and mark["geometry"] == [QUAD]
+    assert mark["body"] == "" and mark["anchor_current"]
+
+    reply = bob.post(url, json={"body": "Why block-sparse?", "parent_id": mark["id"]}).json()
+    nested = alice.post(url, json={"body": "See 4.2", "parent_id": reply["id"]}).json()
+    assert reply["parent_id"] == mark["id"]
+    # A reply to a reply joins the same thread.
+    assert nested["parent_id"] == mark["id"]
+
+    seen = bob.get(url).json()
+    assert [n["id"] for n in seen] == [mark["id"], reply["id"], nested["id"]]
+
+
+def test_sync_by_rev_returns_only_what_changed_including_deletions(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    mark = highlight(alice, url)
+    reply = bob.post(url, json={"body": "+1", "parent_id": mark["id"]}).json()
+    everything = bob.get(url, params={"since": 0}).json()
+    assert [n["id"] for n in everything] == [mark["id"], reply["id"]]
+    cursor = max(n["rev"] for n in everything)
+    assert bob.get(url, params={"since": cursor}).json() == []
+
+    alice.patch(f"/notes/{mark['id']}", json={"body": "Key idea"})
+    changed = bob.get(url, params={"since": cursor}).json()
+    assert [(n["id"], n["body"]) for n in changed] == [(mark["id"], "Key idea")]
+    cursor = changed[-1]["rev"]
+
+    assert alice.delete(f"/notes/{mark['id']}").status_code == 204
+    gone = bob.get(url, params={"since": cursor}).json()
+    assert {n["id"] for n in gone} == {mark["id"], reply["id"]}
+    assert all(n["deleted"] and n["body"] == "" and n["geometry"] is None for n in gone)
+    assert bob.get(url).json() == []
+
+
+def test_a_retried_create_returns_the_first_copy(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+
+    first = highlight(alice, url, client_id="c0ffee-0001")
+    again = highlight(alice, url, client_id="c0ffee-0001")
+    assert again["id"] == first["id"]
+    assert len(alice.get(url).json()) == 1
+
+    stolen = bob.post(url, json={"body": "hi", "client_id": "c0ffee-0001"})
+    assert stolen.status_code == 409
+    assert stolen.json()["code"] == "client_id_taken"
+
+
+def test_anchors_are_validated(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    other = register_file(alice, group_id, content_hash=HASH_B, name="other.pdf")
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    mark = highlight(alice, url)
+
+    assert alice.post(url, json={"kind": "highlight"}).status_code == 422
+    assert alice.post(url, json={"kind": "ink", "page": 1}).status_code == 422
+    outside = {"kind": "highlight", "page": 0, "geometry": [[[1.4, 0.2]]]}
+    assert alice.post(url, json=outside).status_code == 422
+    anchored_reply = {"body": "x", "parent_id": mark["id"], "page": 0, "geometry": [QUAD]}
+    assert alice.post(url, json=anchored_reply).status_code == 422
+    assert alice.post(url, json={"body": "   "}).status_code == 400
+    assert alice.post(url, json={"body": "", "parent_id": mark["id"]}).status_code == 400
+
+    other_url = f"/groups/{group_id}/files/{other['id']}/notes"
+    wrong_file = bob.post(other_url, json={"body": "x", "parent_id": mark["id"]})
+    assert wrong_file.status_code == 404
+
+    pinned = alice.post(url, json={"body": "Typo here", "page": 0, "geometry": [[[0.3, 0.4]]]})
+    assert pinned.status_code == 201 and pinned.json()["kind"] == "note"
+
+
+def test_any_member_resolves_a_thread_but_only_the_author_edits_it(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    mark = highlight(alice, url)
+    reply = bob.post(url, json={"body": "done?", "parent_id": mark["id"]}).json()
+
+    resolved = bob.post(f"/notes/{mark['id']}/resolve", json={"resolved": True})
+    assert resolved.status_code == 200
+    assert resolved.json()["resolved_at"] is not None
+    assert resolved.json()["rev"] > mark["rev"]
+
+    assert bob.post(f"/notes/{reply['id']}/resolve", json={"resolved": True}).status_code == 400
+    assert bob.patch(f"/notes/{mark['id']}", json={"body": "mine now"}).status_code == 403
+
+    reopened = alice.post(f"/notes/{mark['id']}/resolve", json={"resolved": False}).json()
+    assert reopened["resolved_at"] is None
+
+
+def test_an_anchor_goes_stale_when_the_pdf_changes(alice):
+    group_id = shared_group(alice)
+    client_uuid = str(uuid_module.uuid4())
+    file = register_file(alice, group_id, uuid=client_uuid)
+    url = f"/groups/{group_id}/files/{file['id']}/notes"
+    highlight(alice, url)
+    alice.post(url, json={"body": "about the whole paper"})
+
+    register_file(alice, group_id, content_hash=HASH_B, uuid=client_uuid)
+    marks = {n["kind"]: n["anchor_current"] for n in alice.get(url).json()}
+    assert marks == {"highlight": False, "note": True}
+
+
+def _socket(client, account):
+    ws = client.websocket_connect("/ws")
+    session = ws.__enter__()
+    session.send_json({"type": "auth", "token": account.token})
+    return ws, session
+
+
+def test_presence_tells_the_group_who_is_reading(client, alice, bob, carol):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    # One event loop for every socket, so a broadcast can reach the others.
+    with client:
+        _presence_round_trip(client, alice, bob, carol, group_id, file)
+
+
+def _presence_round_trip(client, alice, bob, carol, group_id, file):
+    alice_ws, alice_socket = _socket(client, alice)
+    bob_ws, bob_socket = _socket(client, bob)
+    carol_ws, carol_socket = _socket(client, carol)
+    try:
+        # Carol is not a member, so her claim is ignored rather than broadcast.
+        carol_socket.send_json({"type": "viewing", "group_id": group_id, "file_id": file["id"]})
+        alice_socket.send_json({"type": "viewing", "group_id": group_id, "file_id": file["id"]})
+        event = bob_socket.receive_json()
+        assert event["type"] == "presence" and event["file_id"] == file["id"]
+        assert event["viewers"] == [{"user_id": alice.id, "name": "Alice"}]
+
+        alice_socket.send_json({"type": "left"})
+        assert bob_socket.receive_json()["viewers"] == []
+    finally:
+        for ws in (alice_ws, bob_ws, carol_ws):
+            ws.__exit__(None, None, None)
+
+
+# ── AI help ───────────────────────────────────────────────────────────────────
+
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.routers import ai as ai_router  # noqa: E402
+
+
+def _gemini_answer(text):
+    return {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}}]}
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """A fake Gemini that records what it was sent and answers in turn."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(settings, "gemini_model", "test-model")
+    monkeypatch.setattr(settings, "ai_requests_per_hour", 60)
+    ai_router._calls.clear()
+
+    class Fake:
+        sent: list[httpx.Request] = []
+        replies: list[httpx.Response] = []
+
+        def payload(self, index=-1):
+            return json.loads(self.sent[index].content)
+
+    fake = Fake()
+    fake.sent = []
+    fake.replies = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        fake.sent.append(request)
+        if fake.replies:
+            return fake.replies.pop(0)
+        return httpx.Response(200, json=_gemini_answer(f"answer {len(fake.sent)}"))
+
+    monkeypatch.setattr(ai_router, "transport", httpx.MockTransport(handle))
+    return fake
+
+
+def test_ai_is_off_without_a_key(alice, monkeypatch):
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "")
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    assert alice.get("/ai/status").json() == {"configured": False, "model": None}
+    refused = alice.post(f"{base}/summary", json={"text": "Some paper."})
+    assert refused.status_code == 503
+    assert refused.json()["code"] == "ai_not_configured"
+    assert alice.post(f"{base}/explain", json={"selection": "x"}).status_code == 503
+    assert alice.get(f"{base}/summary").status_code == 404
+
+
+def test_a_summary_is_written_once_and_shared_with_the_group(alice, bob, gemini):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    assert alice.get("/ai/status").json() == {"configured": True, "model": "test-model"}
+    assert bob.get(f"{base}/summary").status_code == 404
+
+    made = alice.post(f"{base}/summary", json={"text": "We study sparse attention."})
+    assert made.status_code == 200, made.text
+    assert made.json()["text"] == "answer 1" and not made.json()["cached"]
+    request = gemini.sent[0]
+    assert request.headers["x-goog-api-key"] == "test-key"
+    assert "models/test-model:generateContent" in str(request.url)
+    assert "We study sparse attention." in json.dumps(gemini.payload())
+
+    seen = bob.get(f"{base}/summary").json()
+    assert seen["text"] == "answer 1" and seen["cached"]
+    again = bob.post(f"{base}/summary", json={"text": "We study sparse attention."}).json()
+    assert again["cached"] and len(gemini.sent) == 1
+
+    redone = bob.post(f"{base}/summary", json={"text": "We study sparse attention.", "refresh": True})
+    assert redone.json()["text"] == "answer 2" and len(gemini.sent) == 2
+    assert alice.get(f"{base}/summary").json()["text"] == "answer 2"
+
+
+def test_a_summary_stays_with_its_group_and_its_content(alice, carol, gemini):
+    group_id = shared_group(alice)
+    client_uuid = str(uuid_module.uuid4())
+    file = register_file(alice, group_id, HASH_A, uuid=client_uuid)
+    alice.post(f"/groups/{group_id}/files/{file['id']}/ai/summary", json={"text": "Paper A."})
+
+    assert carol.get(f"/groups/{group_id}/files/{file['id']}/ai/summary").status_code == 404
+
+    other_group = shared_group(alice)
+    same_content = register_file(alice, other_group, HASH_A)
+    assert alice.get(f"/groups/{other_group}/files/{same_content['id']}/ai/summary").status_code == 404
+
+    register_file(alice, group_id, HASH_B, uuid=client_uuid)
+    assert alice.get(f"/groups/{group_id}/files/{file['id']}/ai/summary").status_code == 404
+
+
+def test_explain_and_chat_send_what_the_reader_gave(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    explained = alice.post(
+        f"{base}/explain", json={"selection": "block-sparse attention", "context": "Section 3."}
+    )
+    assert explained.status_code == 200, explained.text
+    sent = json.dumps(gemini.payload())
+    assert "block-sparse attention" in sent and "Section 3." in sent
+
+    answered = alice.post(
+        f"{base}/chat",
+        json={
+            "text": "Full paper text.",
+            "messages": [
+                {"role": "user", "text": "What is the dataset?"},
+                {"role": "model", "text": "arXiv papers."},
+                {"role": "user", "text": "How many?"},
+            ],
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    contents = gemini.payload()["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user"]
+    assert contents[0]["parts"][0]["text"].startswith("The paper's text:\n\nFull paper text.")
+    assert contents[2]["parts"][0]["text"] == "How many?"
+
+    out_of_turn = alice.post(
+        f"{base}/chat", json={"messages": [{"role": "model", "text": "Hello"}]}
+    )
+    assert out_of_turn.status_code == 422
+
+
+def test_a_question_about_a_passage_sends_the_passage_not_the_paper(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    answered = alice.post(
+        f"/groups/{group_id}/files/{file['id']}/ai/chat",
+        json={
+            "passage": "block-sparse attention",
+            "text": "Page 3 text.",
+            "messages": [{"role": "user", "text": "Why blocks?"}],
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    first = gemini.payload()["contents"][0]["parts"][0]["text"]
+    assert first.startswith("The reader selected this passage")
+    assert "block-sparse attention" in first and "Page 3 text." in first
+    assert first.endswith("Why blocks?")
+    assert "passage they selected" in json.dumps(gemini.payload()["systemInstruction"])
+
+
+def test_ai_helps_with_a_paper_outside_any_group(client, alice, gemini):
+    explained = alice.post("/ai/explain", json={"selection": "a passage"})
+    asked = alice.post(
+        "/ai/chat", json={"text": "Paper.", "messages": [{"role": "user", "text": "What?"}]}
+    )
+    summary = alice.post("/ai/summary", json={"text": "Paper."})
+    assert [r.status_code for r in (explained, asked, summary)] == [200, 200, 200]
+    assert summary.json()["cached"] is False
+    assert client.post("/ai/explain", json={"selection": "a passage"}).status_code == 401
+
+
+def test_a_comment_can_say_it_was_written_by_ai(alice, bob):
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    path = f"/groups/{group_id}/files/{file['id']}/notes"
+    made = alice.post(path, json={"body": "**Summary.** It is about attention.", "ai": True})
+    assert made.status_code == 201, made.text
+    assert made.json()["ai"] is True
+    plain = alice.post(path, json={"body": "My own words."}).json()
+    seen = {n["body"]: n["ai"] for n in bob.get(path).json()}
+    assert seen == {"**Summary.** It is about attention.": True, plain["body"]: False}
+
+
+def test_gemini_failures_come_back_as_a_clear_error(alice, gemini):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    gemini.replies = [
+        httpx.Response(500, json={"error": {"message": "internal"}}),
+        httpx.Response(200, json={"candidates": [{"finishReason": "SAFETY"}]}),
+    ]
+    for _ in range(2):
+        failed = alice.post(f"{base}/explain", json={"selection": "x"})
+        assert failed.status_code == 502
+        assert failed.json()["code"] == "ai_failed"
+    assert alice.get(f"{base}/summary").status_code == 404
+
+
+def test_ai_requests_are_limited_per_person(alice, bob, gemini, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_requests_per_hour", 2)
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/ai"
+
+    for _ in range(2):
+        assert alice.post(f"{base}/explain", json={"selection": "x"}).status_code == 200
+    limited = alice.post(f"{base}/explain", json={"selection": "x"})
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "ai_rate_limited"
+    assert bob.post(f"{base}/explain", json={"selection": "x"}).status_code == 200
+
+
+# ── Paper details and references ──────────────────────────────────────────────
+
+from app.routers import papers as papers_router  # noqa: E402
+
+OPENALEX_WORK = {
+    "id": "https://openalex.org/W2963403868",
+    "doi": "https://doi.org/10.48550/arxiv.1706.03762",
+    "title": "Attention Is All You Need",
+    "publication_year": 2017,
+    "type": "article",
+    "cited_by_count": 120000,
+    "authorships": [
+        {"author": {"display_name": "Ashish Vaswani"}},
+        {"author": {"display_name": "Noam Shazeer"}},
+    ],
+    "primary_location": {
+        "landing_page_url": "https://arxiv.org/abs/1706.03762",
+        "source": {"display_name": "Neural Information Processing Systems"},
+    },
+    "abstract_inverted_index": {"The": [0], "dominant": [1], "models": [2]},
+}
+
+
+@pytest.fixture
+def scholarly(monkeypatch):
+    """Fake OpenAlex and Semantic Scholar: answers keyed by URL path."""
+    answers: dict[str, tuple[int, dict]] = {}
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        status_code, body = answers.get(request.url.path, (404, {}))
+        return httpx.Response(status_code, json=body)
+
+    monkeypatch.setattr(papers_router, "transport", httpx.MockTransport(handle))
+    return answers, asked
+
+
+def test_a_paper_is_looked_up_on_openalex_and_shared_with_the_group(alice, bob, carol, scholarly):
+    answers, _ = scholarly
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, OPENALEX_WORK)
+    group_id = shared_group(alice, bob)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    assert bob.get(base).status_code == 404
+    found = alice.post(f"{base}/resolve", json={"arxiv_id": "1706.03762"})
+    assert found.status_code == 200, found.text
+    paper = found.json()
+    assert paper["title"] == "Attention Is All You Need"
+    assert paper["authors"] == ["Ashish Vaswani", "Noam Shazeer"]
+    assert paper["year"] == 2017 and paper["venue"] == "Neural Information Processing Systems"
+    assert paper["doi"] == "10.48550/arxiv.1706.03762" and paper["arxiv_id"] == "1706.03762"
+    assert paper["abstract"] == "The dominant models"
+    assert paper["openalex_id"] == "W2963403868" and paper["source"] == "openalex"
+
+    assert bob.get(base).json()["title"] == "Attention Is All You Need"
+    assert carol.get(base).status_code == 404
+
+
+def test_semantic_scholar_fills_in_when_openalex_has_nothing(alice, scholarly):
+    answers, asked = scholarly
+    answers["/graph/v1/paper/DOI:10.1145/3442188.3445922"] = (
+        200,
+        {
+            "title": "On the Dangers of Stochastic Parrots",
+            "authors": [{"name": "Emily M. Bender"}, {"name": "Timnit Gebru"}],
+            "year": 2021,
+            "venue": "FAccT",
+            "externalIds": {"DOI": "10.1145/3442188.3445922"},
+            "citationCount": 4000,
+        },
+    )
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    paper = alice.post(f"{base}/resolve", json={"doi": "10.1145/3442188.3445922"}).json()
+    assert asked[0].startswith("/works/doi:")
+    assert paper["source"] == "semanticscholar" and paper["authors"][1] == "Timnit Gebru"
+
+    missing = alice.post(f"{base}/resolve", json={"doi": "10.9999/nothing.here"})
+    assert missing.status_code == 404 and missing.json()["code"] == "paper_not_found"
+    assert alice.post(f"{base}/resolve", json={"doi": "not a doi"}).status_code == 422
+    assert alice.post(f"{base}/resolve", json={}).status_code == 422
+
+
+def test_details_typed_by_hand_are_kept_over_a_lookup(alice, scholarly):
+    answers, _ = scholarly
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, OPENALEX_WORK)
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    base = f"/groups/{group_id}/files/{file['id']}/paper"
+
+    edited = alice.put(
+        base, json={"title": "My Notes Copy", "authors": [" A. Person ", ""], "year": 2020}
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["authors"] == ["A. Person"] and edited.json()["edited"]
+    kept = alice.post(f"{base}/resolve", json={"arxiv_id": "1706.03762"}).json()
+    assert kept["title"] == "My Notes Copy"
+
+
+def test_references_export_as_bibtex_and_ris(alice, scholarly):
+    answers, _ = scholarly
+    work = dict(OPENALEX_WORK, title="Attention & {Everything} 100% Needed")
+    answers["/works/doi:10.48550/arXiv.1706.03762"] = (200, work)
+    group_id = shared_group(alice)
+    known = register_file(alice, group_id, HASH_A, "attention.pdf")
+    conference = dict(OPENALEX_WORK, type="conference-paper")
+    answers["/works/doi:10.1000/conf.1"] = (200, conference)
+    talk = register_file(alice, group_id, hashlib.sha256(b"pdf-c").hexdigest(), "talk.pdf")
+    alice.post(f"/groups/{group_id}/files/{talk['id']}/paper/resolve", json={"doi": "10.1000/conf.1"})
+    register_file(alice, group_id, HASH_B, "Unknown Draft.pdf")
+    alice.post(f"/groups/{group_id}/files/{known['id']}/paper/resolve", json={"arxiv_id": "1706.03762"})
+
+    bib = alice.get(f"/groups/{group_id}/references", params={"format": "bibtex"}).json()
+    assert bib["count"] == 3
+    assert "@inproceedings{vaswani2017attentiona," in bib["text"]
+    assert "booktitle = {Neural Information Processing Systems}" in bib["text"]
+    assert "@article{vaswani2017attention," in bib["text"]
+    assert r"title = {{Attention \& \{Everything\} 100\% Needed}}" in bib["text"]
+    assert "author = {Ashish Vaswani and Noam Shazeer}" in bib["text"]
+    assert "eprint = {1706.03762}" in bib["text"]
+    assert "title = {{Unknown Draft}}" in bib["text"]
+
+    ris = alice.get(f"/groups/{group_id}/references", params={"format": "ris"}).json()["text"]
+    assert "TY  - JOUR" in ris and "AU  - Noam Shazeer" in ris and "PY  - 2017" in ris
+    assert ris.count("ER  - ") == 3 and "TY  - CONF" in ris
+
+    one = alice.get(
+        f"/groups/{group_id}/references", params={"format": "bibtex", "file_id": known["id"]}
+    ).json()
+    assert one["count"] == 1
+    assert alice.get(f"/groups/{group_id}/references", params={"format": "csv"}).status_code == 422
+
+
+# ── Citation graph ────────────────────────────────────────────────────────────
+
+
+def oa_work(work_id: str, title: str, year: int, cited: int, refs=(), doi=None) -> dict:
+    return {
+        "id": f"https://openalex.org/{work_id}",
+        "doi": f"https://doi.org/{doi}" if doi else None,
+        "title": title,
+        "publication_year": year,
+        "cited_by_count": cited,
+        "authorships": [{"author": {"display_name": f"Author {work_id}"}}],
+        "referenced_works": [f"https://openalex.org/{r}" for r in refs],
+    }
+
+
+@pytest.fixture
+def openalex(monkeypatch):
+    """A tiny OpenAlex: W1 and W2 are in the group, both cite W9; W5 cites W1."""
+    works = {
+        "W1": oa_work("W1", "Paper One", 2019, 50, refs=["W9", "W8", "W2"], doi="10.1000/one"),
+        "W2": oa_work("W2", "Paper Two", 2018, 80, refs=["W9", "W7"], doi="10.1000/two"),
+        "W5": oa_work("W5", "A Follow-up", 2022, 3, refs=["W1"]),
+        "W7": oa_work("W7", "Only Two Cites This", 2010, 10),
+        "W8": oa_work("W8", "Only One Cites This", 2011, 12),
+        "W9": oa_work("W9", "The Classic", 2005, 9000),
+    }
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path, params = request.url.path, request.url.params
+        asked.append(path)
+        if path.startswith("/works/doi:"):
+            doi = path.removeprefix("/works/doi:").lower()
+            match = [w for w in works.values() if (w["doi"] or "").lower().endswith(doi)]
+            return httpx.Response(200, json=match[0]) if match else httpx.Response(404, json={})
+        if path.startswith("/works/W"):
+            work = works.get(path.removeprefix("/works/"))
+            return httpx.Response(200, json=work) if work else httpx.Response(404, json={})
+        if path == "/works":
+            kind, _, value = params["filter"].partition(":")
+            if kind == "openalex":
+                found = [works[w] for w in value.split("|") if w in works]
+            else:
+                found = [
+                    w for w in works.values()
+                    if f"https://openalex.org/{value}" in w["referenced_works"]
+                ]
+            return httpx.Response(200, json={"results": found})
+        return httpx.Response(404, json={})
+
+    monkeypatch.setattr(papers_router, "transport", httpx.MockTransport(handle))
+    return asked
+
+
+def listed_paper(client, group_id: int, content: bytes, doi: str) -> int:
+    file = register_file(client, group_id, hashlib.sha256(content).hexdigest(), f"{doi}.pdf")
+    found = client.post(f"/groups/{group_id}/files/{file['id']}/paper/resolve", json={"doi": doi})
+    assert found.status_code == 200, found.text
+    return file["id"]
+
+
+def test_a_papers_graph_shows_its_references_and_citers(alice, bob, carol, openalex):
+    group_id = shared_group(alice, bob)
+    one = listed_paper(alice, group_id, b"one", "10.1000/one")
+    two = listed_paper(alice, group_id, b"two", "10.1000/two")
+
+    graph = bob.get(f"/groups/{group_id}/files/{one}/graph")
+    assert graph.status_code == 200, graph.text
+    body = graph.json()
+    assert body["paper"]["id"] == "W1" and body["paper"]["file_id"] == one
+    assert [n["id"] for n in body["references"]] == ["W9", "W2", "W8"]
+    assert {n["id"]: n["file_id"] for n in body["references"]}["W2"] == two
+    assert [n["id"] for n in body["cited_by"]] == ["W5"]
+    assert body["references"][0]["first_author"] == "Author W9"
+
+    asked = len(openalex)
+    assert bob.get(f"/groups/{group_id}/files/{one}/graph").status_code == 200
+    assert len(openalex) == asked, "a fresh graph is served from the cache"
+    assert carol.get(f"/groups/{group_id}/files/{one}/graph").status_code in (403, 404)
+
+
+def test_the_graph_needs_an_identifier(alice, openalex):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    unknown = alice.get(f"/groups/{group_id}/files/{file['id']}/graph")
+    assert unknown.status_code == 404 and unknown.json()["code"] == "paper_unknown"
+
+    alice.put(f"/groups/{group_id}/files/{file['id']}/paper", json={"title": "No Such Paper", "doi": "10.1000/none"})
+    missing = alice.get(f"/groups/{group_id}/files/{file['id']}/graph")
+    assert missing.status_code == 404 and missing.json()["code"] == "paper_not_found"
+
+
+def test_papers_the_group_keeps_citing_but_does_not_have(alice, openalex):
+    group_id = shared_group(alice)
+    one = listed_paper(alice, group_id, b"one", "10.1000/one")
+    two = listed_paper(alice, group_id, b"two", "10.1000/two")
+    listed_paper(alice, group_id, b"classic-free", "10.1000/one")
+
+    empty = alice.post("/groups", json={"name": "Nothing looked up"}).json()["id"]
+    register_file(alice, empty)
+    assert alice.get(f"/groups/{empty}/missing").json() == {
+        "papers": [], "papers_considered": 0, "papers_total": 1
+    }
+
+    before = alice.get(f"/groups/{group_id}/missing").json()
+    assert before == {"papers": [], "papers_considered": 0, "papers_total": 3}
+
+    alice.get(f"/groups/{group_id}/files/{one}/graph")
+    alice.get(f"/groups/{group_id}/files/{two}/graph")
+    after = alice.get(f"/groups/{group_id}/missing").json()
+    assert after["papers_considered"] == 2
+    assert [(p["id"], p["cited_by_group"]) for p in after["papers"]] == [("W9", 2)]
+    assert after["papers"][0]["file_id"] is None
+
+
+# ── Pictures attached to comments ────────────────────────────────────────────
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
+
+
+def _image_storage(monkeypatch):
+    from app import storage as storage_module
+
+    blobs: dict[str, bytes] = {}
+
+    def upload(content, name):
+        blobs[name] = content
+        return f"id:{name}"
+
+    monkeypatch.setattr(storage_module.storage, "upload", upload)
+    monkeypatch.setattr(storage_module.storage, "download", lambda b2_id: blobs[b2_id[3:]])
+    return blobs
+
+
+def test_members_share_comment_images(alice, bob, carol, monkeypatch):
+    import hashlib
+
+    blobs = _image_storage(monkeypatch)
+    group_id = shared_group(alice, bob)
+    name = hashlib.sha256(PNG).hexdigest() + ".png"
+    url = f"/groups/{group_id}/images/{name}"
+
+    put = alice.put(url, files={"content": ("a.png", PNG, "image/png")})
+    assert put.status_code == 204, put.text
+    assert blobs == {f"images/{group_id}/{name}": PNG}
+    assert alice.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code == 204
+
+    got = bob.get(url)
+    assert got.status_code == 200
+    assert got.content == PNG
+    assert got.headers["content-type"] == "image/png"
+    assert carol.get(url).status_code in (403, 404)
+    assert carol.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code in (403, 404)
+
+
+def test_only_matching_pictures_are_taken(alice, monkeypatch):
+    import hashlib
+
+    _image_storage(monkeypatch)
+    group_id = shared_group(alice)
+    digest = hashlib.sha256(PNG).hexdigest()
+
+    def put(name, body):
+        return alice.put(f"/groups/{group_id}/images/{name}", files={"content": ("x", body, "image/png")})
+
+    assert put(f"{digest}.pdf", PNG).status_code == 400
+    assert put(f"{digest}.gif", PNG).status_code == 400
+    assert put(f"{'0' * 64}.png", PNG).status_code == 400
+    pdf = b"%PDF-1.4"
+    assert put(f"{hashlib.sha256(pdf).hexdigest()}.png", pdf).status_code == 400
+    assert alice.get(f"/groups/{group_id}/images/{'1' * 64}.png").status_code == 404
+
+
+def test_area_comments_are_kept(alice):
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    created = alice.post(
+        f"/groups/{group_id}/files/{file['id']}/notes",
+        json={
+            "client_id": "area-comment-1",
+            "kind": "area",
+            "page": 2,
+            "geometry": [QUAD],
+            "quote": "Figure 3",
+            "body": "This plot ![](image:" + "a" * 64 + ".png)",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["kind"] == "area"
+
+
+def test_a_picture_goes_when_no_comment_uses_it(alice, monkeypatch):
+    import hashlib
+
+    from app import storage as storage_module
+
+    blobs = _image_storage(monkeypatch)
+    deleted: list[str] = []
+    monkeypatch.setattr(storage_module.storage, "delete", lambda b2_id, name: deleted.append(name))
+    group_id = shared_group(alice)
+    file = register_file(alice, group_id)
+    name = hashlib.sha256(PNG).hexdigest() + ".png"
+    url = f"/groups/{group_id}/images/{name}"
+    assert alice.put(url, files={"content": ("a.png", PNG, "image/png")}).status_code == 204
+    notes = f"/groups/{group_id}/files/{file['id']}/notes"
+    ref = f"![](image:{name})"
+    first = alice.post(notes, json={"body": f"one {ref}", "client_id": "picture-one"}).json()
+    second = alice.post(notes, json={"body": f"two {ref}", "client_id": "picture-two"}).json()
+
+    assert alice.patch(f"/notes/{first['id']}", json={"body": "one, no picture"}).status_code == 200
+    assert deleted == [] and alice.get(url).status_code == 200
+
+    assert alice.delete(f"/notes/{second['id']}").status_code == 204
+    assert deleted == [f"images/{group_id}/{name}"]
+    assert alice.get(url).status_code == 404
+    assert blobs

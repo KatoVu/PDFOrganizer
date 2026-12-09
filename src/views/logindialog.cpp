@@ -13,7 +13,7 @@
 LoginDialog::LoginDialog(ApiClient* api, QWidget* parent)
     : QDialog(parent), m_api(api)
 {
-    setWindowTitle(QStringLiteral("Sign In — PDF Organizer"));
+    setWindowTitle(QStringLiteral("Sign In — Scholia"));
     setMinimumWidth(400);
     buildUi();
 }
@@ -22,7 +22,7 @@ void LoginDialog::buildUi()
 {
     auto* root = new QVBoxLayout(this);
 
-    auto* heading = new QLabel(QStringLiteral("Connect to your PDF Organizer server"), this);
+    auto* heading = new QLabel(QStringLiteral("Connect to your Scholia server"), this);
     heading->setWordWrap(true);
     root->addWidget(heading);
 
@@ -118,8 +118,8 @@ void LoginDialog::onModeToggled()
                              ? QStringLiteral("I already have an account")
                              : QStringLiteral("Create an account"));
     setWindowTitle(m_registerMode
-                       ? QStringLiteral("Create Account — PDF Organizer")
-                       : QStringLiteral("Sign In — PDF Organizer"));
+                       ? QStringLiteral("Create Account — Scholia")
+                       : QStringLiteral("Sign In — Scholia"));
     m_statusLabel->hide();
     adjustSize();
 }

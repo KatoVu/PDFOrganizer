@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PDFOrganizer VERSION 1.2.1 LANGUAGES CXX)
+project(Scholia VERSION 1.5.0 LANGUAGES CXX)
 
 # The release workflow passes the tag's version; the updater compares it with GitHub's latest.
 set(PDFORG_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string compiled into the app")
@@ -13,13 +13,10 @@ set(CMAKE_AUTOUIC ON)
 
 # ── Find Qt6 ──────────────────────────────────────────────────────────────────
 find_package(Qt6 REQUIRED COMPONENTS
-    Core Widgets Sql Concurrent Network WebSockets
+    Core Widgets Sql Concurrent Network WebSockets Pdf
 )
 
-# Optional: Qt6::Pdf for thumbnail generation (Qt 6.4+)
-find_package(Qt6 QUIET COMPONENTS Pdf)
-
-find_package(Qt6 REQUIRED COMPONENTS WebSockets)
+add_subdirectory(third_party/microtex)
 
 # ── Sources ───────────────────────────────────────────────────────────────────
 set(SOURCES
@@ -29,6 +26,7 @@ set(SOURCES
     src/api/apiclient.cpp
     src/api/apitypes.cpp
 
+    src/models/annotation.cpp
     src/models/pdffile.cpp
     src/models/pdfmodel.cpp
     src/models/tagmodel.cpp
@@ -36,18 +34,29 @@ set(SOURCES
 
     src/database/databasemanager.cpp
 
+    src/controllers/annotationstore.cpp
     src/controllers/folderwatcher.cpp
     src/controllers/pdfcontroller.cpp
     src/controllers/tagcontroller.cpp
+    src/controllers/textindexer.cpp
 
     src/views/folderpanel.cpp
     src/views/listview.cpp
     src/views/gridview.cpp
-    src/views/recentview.cpp
     src/views/tagmanagerdialog.cpp
     src/views/settingsdialog.cpp
     src/views/logindialog.cpp
     src/views/joingroupdialog.cpp
+    src/views/annotationlayer.cpp
+    src/views/askpanel.cpp
+    src/views/paperpanel.cpp
+    src/views/graphpanel.cpp
+    src/utils/paperids.cpp
+    src/views/pageview.cpp
+    src/views/readerpane.cpp
+    src/views/readerstyle.cpp
+    src/views/readerwindow.cpp
+    src/views/threadpanel.cpp
 
     src/delegates/listdelegate.cpp
     src/delegates/griddelegate.cpp
@@ -56,6 +65,13 @@ set(SOURCES
     src/utils/thumbnailgenerator.cpp
     src/utils/searchfilterproxy.cpp
     src/utils/updater.cpp
+    src/utils/shortcuts.cpp
+    src/utils/mentions.cpp
+    src/utils/richtext.cpp
+    src/utils/imagestore.cpp
+    src/api/aiclient.cpp
+    src/views/detailsection.cpp
+    src/views/wraptext.cpp
 
     resources/resources.qrc
 )
@@ -64,22 +80,34 @@ set(HEADERS
     src/mainwindow.h
     src/api/apiclient.h
     src/api/apitypes.h
+    src/models/annotation.h
     src/models/pdffile.h
     src/models/pdfmodel.h
     src/models/tagmodel.h
     src/models/foldermodel.h
     src/database/databasemanager.h
+    src/controllers/annotationstore.h
     src/controllers/folderwatcher.h
     src/controllers/pdfcontroller.h
     src/controllers/tagcontroller.h
+    src/controllers/textindexer.h
     src/views/folderpanel.h
     src/views/listview.h
     src/views/gridview.h
-    src/views/recentview.h
     src/views/tagmanagerdialog.h
     src/views/settingsdialog.h
     src/views/logindialog.h
     src/views/joingroupdialog.h
+    src/views/annotationlayer.h
+    src/views/askpanel.h
+    src/views/paperpanel.h
+    src/views/graphpanel.h
+    src/utils/paperids.h
+    src/views/pageview.h
+    src/views/readerpane.h
+    src/views/readerstyle.h
+    src/views/readerwindow.h
+    src/views/threadpanel.h
     src/delegates/listdelegate.h
     src/delegates/griddelegate.h
     src/delegates/syncbadge.h
@@ -87,6 +115,13 @@ set(HEADERS
     src/utils/thumbnailgenerator.h
     src/utils/searchfilterproxy.h
     src/utils/updater.h
+    src/utils/shortcuts.h
+    src/utils/mentions.h
+    src/utils/richtext.h
+    src/utils/imagestore.h
+    src/api/aiclient.h
+    src/views/detailsection.h
+    src/views/wraptext.h
 )
 
 # ── Application icon ─────────────────────────────────────────────────────────
@@ -146,35 +181,35 @@ elseif(APPLE)
 endif()
 
 # ── Executable ────────────────────────────────────────────────────────────────
-add_executable(PDFOrganizer ${SOURCES} ${HEADERS})
+add_executable(Scholia ${SOURCES} ${HEADERS})
 
-target_include_directories(PDFOrganizer PRIVATE src)
-target_compile_definitions(PDFOrganizer PRIVATE PDFORG_VERSION="${PDFORG_VERSION}")
+target_include_directories(Scholia PRIVATE src)
+target_compile_definitions(Scholia PRIVATE PDFORG_VERSION="${PDFORG_VERSION}")
 
-target_link_libraries(PDFOrganizer PRIVATE
+target_link_libraries(Scholia PRIVATE
     Qt6::Core
     Qt6::Widgets
     Qt6::Sql
     Qt6::Concurrent
     Qt6::Network
     Qt6::WebSockets
+    Qt6::Pdf
+    microtex
 )
-
-if(Qt6Pdf_FOUND)
-    target_link_libraries(PDFOrganizer PRIVATE Qt6::Pdf)
-    target_compile_definitions(PDFOrganizer PRIVATE HAVE_QT_PDF)
-    message(STATUS "Qt6::Pdf found — native thumbnail generation enabled")
-else()
-    message(STATUS "Qt6::Pdf not found — placeholder thumbnails will be used")
-endif()
 
 # ── Platform-specific ─────────────────────────────────────────────────────────
 if(WIN32)
-    set_target_properties(PDFOrganizer PROPERTIES WIN32_EXECUTABLE TRUE)
+    set_target_properties(Scholia PROPERTIES WIN32_EXECUTABLE TRUE)
 elseif(APPLE)
-    set_target_properties(PDFOrganizer PROPERTIES
+    # The custom plist lists PDF as a document type, so Finder offers "Open With" Scholia.
+    set_target_properties(Scholia PROPERTIES
         MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/resources/macos/Info.plist.in
         MACOSX_BUNDLE_ICON_FILE app.icns
+        MACOSX_BUNDLE_GUI_IDENTIFIER app.scholia.Scholia
+        MACOSX_BUNDLE_BUNDLE_NAME Scholia
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PDFORG_VERSION}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PDFORG_VERSION}
     )
 endif()
 
@@ -192,9 +227,17 @@ if(BUILD_API_SMOKETEST)
         src/api/apitypes.cpp
         src/api/apiclient.h
         src/api/apitypes.h
+        src/controllers/annotationstore.cpp
+        src/controllers/annotationstore.h
+        src/utils/imagestore.cpp
+        src/utils/imagestore.h
+        src/database/databasemanager.cpp
+        src/database/databasemanager.h
+        src/models/annotation.cpp
+        src/models/pdffile.cpp
     )
     target_include_directories(apiclient_smoketest PRIVATE src)
-    target_link_libraries(apiclient_smoketest PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
+    target_link_libraries(apiclient_smoketest PRIVATE Qt6::Core Qt6::Gui Qt6::Sql Qt6::Network Qt6::WebSockets)
 endif()
 
 # ── Database test ─────────────────────────────────────────────────────────────
@@ -208,10 +251,24 @@ if(BUILD_DB_TEST)
         tests/database_test.cpp
         src/database/databasemanager.cpp
         src/database/databasemanager.h
+        src/models/annotation.cpp
         src/models/pdffile.cpp
+        src/models/pdfmodel.cpp
+        src/models/pdfmodel.h
+        src/utils/paperids.cpp
+        src/utils/searchfilterproxy.cpp
+        src/utils/searchfilterproxy.h
+        src/utils/mentions.cpp
+        src/utils/mentions.h
+        src/utils/richtext.cpp
+        src/utils/richtext.h
+        src/api/aiclient.cpp
+        src/api/aiclient.h
+        src/utils/shortcuts.cpp
+        src/utils/shortcuts.h
     )
     target_include_directories(database_test PRIVATE src)
-    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Sql)
+    target_link_libraries(database_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Sql Qt6::Network microtex)
 endif()
 
 # ── Updater test ──────────────────────────────────────────────────────────────
@@ -232,4 +289,4 @@ if(BUILD_UPDATER_TEST)
 endif()
 
 # ── Install ───────────────────────────────────────────────────────────────────
-install(TARGETS PDFOrganizer DESTINATION bin)
+install(TARGETS Scholia DESTINATION bin)

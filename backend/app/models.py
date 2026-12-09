@@ -42,11 +42,14 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -286,7 +289,22 @@ class FileTag(Base):
     __table_args__ = (Index("ix_file_tags_tag", "tag_id"),)
 
 
+NOTE_KINDS = ("note", "highlight", "underline", "ink")
+
+# One counter across every note, bumped on each write, so a client can ask for
+# "everything after rev N" without trusting anyone's clock.
+notes_rev_seq = Sequence("notes_rev_seq")
+
+
 class Note(Base):
+    """A comment, a reply, or a mark on a page.
+
+    A row with no ``page`` is a file-level note. ``geometry`` holds polygons in
+    page fractions (0..1): text quads for highlight/underline, strokes for ink,
+    a single point for a pinned note. Replies set ``parent_id`` and carry no
+    anchor of their own.
+    """
+
     __tablename__ = "notes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -314,6 +332,163 @@ class Note(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notes.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(
+        String(16), default="note", server_default="note", nullable=False
+    )
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    geometry: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    quote: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # The content the anchor was drawn on; differs from the listing's current
+    # file_id once the PDF is re-registered with new bytes.
+    anchor_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), nullable=True
+    )
+    client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Written by the AI and left by the author for the group to read.
+    ai: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    rev: Mapped[int] = mapped_column(
+        BigInteger,
+        notes_rev_seq,
+        server_default=notes_rev_seq.next_value(),
+        nullable=False,
+    )
+
     author: Mapped[User] = relationship()
 
-    __table_args__ = (Index("ix_notes_group_file", "group_id", "group_file_id"),)
+    __table_args__ = (
+        Index("ix_notes_group_file", "group_id", "group_file_id"),
+        Index("ix_notes_file_rev", "group_file_id", "rev"),
+        UniqueConstraint("group_id", "client_id", name="uq_notes_group_client"),
+        CheckConstraint(
+            "kind IN ('note', 'highlight', 'underline', 'ink', 'area')", name="ck_notes_kind"
+        ),
+    )
+
+
+class AiOutput(Base):
+    """AI text a group keeps for one of its files, e.g. the paper's summary.
+
+    Scoped to the group's listing rather than the shared content: the text it
+    was written from came from a member, so it is only that group's to see.
+    ``file_id`` records which content it was written for, so a listing that
+    moves to new bytes treats the old text as stale.
+    """
+
+    __tablename__ = "ai_outputs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_file_id: Mapped[int] = mapped_column(
+        ForeignKey("group_files.id", ondelete="CASCADE"), nullable=False
+    )
+    file_id: Mapped[int] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("group_file_id", "kind", name="uq_ai_outputs_listing_kind"),
+    )
+
+
+class NoteImage(Base):
+    """A picture attached to a comment, stored under its content hash.
+
+    Comments refer to it as ``image:<name>`` in their Markdown, so the name is
+    ``<sha256>.<ext>`` and the same picture is stored once per group.
+    """
+
+    __tablename__ = "note_images"
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    b2_file_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    b2_file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    uploaded_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class PaperMeta(Base):
+    """Bibliographic details for a group's listing of a file.
+
+    Looked up from OpenAlex (Semantic Scholar as fallback) by the identifier a
+    member's client found in the PDF, or typed in by hand. Kept per listing so
+    one group's corrections never show up in another's.
+    """
+
+    __tablename__ = "paper_meta"
+
+    group_file_id: Mapped[int] = mapped_column(
+        ForeignKey("group_files.id", ondelete="CASCADE"), primary_key=True
+    )
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    authors: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    work_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    openalex_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cited_by_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Work(Base):
+    """A paper in the citation graph, as OpenAlex (or Semantic Scholar) knows it.
+
+    Shared by every group: it holds only public bibliographic facts. ``id`` is
+    the OpenAlex id ("W2626778328") or "s2:" plus a Semantic Scholar id.
+    """
+
+    __tablename__ = "works"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_author: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cited_by_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set once this work's references and citing works were fetched.
+    links_fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WorkRef(Base):
+    __tablename__ = "work_refs"
+
+    citing_id: Mapped[str] = mapped_column(
+        ForeignKey("works.id", ondelete="CASCADE"), primary_key=True
+    )
+    cited_id: Mapped[str] = mapped_column(
+        ForeignKey("works.id", ondelete="CASCADE"), primary_key=True, index=True
+    )

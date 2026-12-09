@@ -6,9 +6,8 @@
 /**
  * @brief Generates PDF thumbnails asynchronously using Qt::Concurrent.
  *
- * If Qt6::Pdf (Qt PDF module) is available at build time (HAVE_QT_PDF) the
- * generator renders the first page.  Otherwise it returns a styled placeholder
- * that still looks good in the grid view.
+ * Renders the first page with Qt PDF, or a styled placeholder when the file
+ * cannot be read.
  *
  * Usage:
  *   auto* gen = new ThumbnailGenerator(this);

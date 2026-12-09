@@ -1,251 +1,59 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="PDF Organizer" width="128" />
+<img src="assets/icon.png" alt="Scholia" width="112" />
 
-# PDF Organizer
+# Scholia
 
-### Your team's papers, in one place — tagged, discussed, and always in sync.
+**Read papers together.** Comment in the margins, ask AI about any passage, and keep your group's library in sync.
 
-[![Qt 6](https://img.shields.io/badge/Qt-6.2%2B-41CD52?style=for-the-badge&logo=qt&logoColor=white)](https://www.qt.io/)
-[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://isocpp.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-
-[![Release](https://img.shields.io/github/v/release/DragMaid/PDFOrganizer?style=flat-square&color=blue&include_prereleases&sort=semver)](https://github.com/DragMaid/PDFOrganizer/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/DragMaid/PDFOrganizer/release.yml?style=flat-square&label=build)](https://github.com/DragMaid/PDFOrganizer/actions)
-[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square)](#get-it-running)
+[![Release](https://img.shields.io/github/v/release/DragMaid/PDFOrganizer?style=flat-square&color=2f6fed&include_prereleases&sort=semver&label=release)](https://github.com/DragMaid/PDFOrganizer/releases/latest)
+![Platforms](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)
-[![Stars](https://img.shields.io/github/stars/DragMaid/PDFOrganizer?style=flat-square&color=yellow)](https://github.com/DragMaid/PDFOrganizer/stargazers)
+
+[**Download**](https://github.com/DragMaid/PDFOrganizer/releases/latest) · [Website](https://pdforganizer.pbh-dev.tech) · [Features](docs/features.md)
+
+<br />
+
+<img src="assets/reader.png" alt="The Scholia reader with an AI answer and a comment beside a passage" width="100%" />
+<img src="assets/screenshot.png" alt="The Scholia library with folders, tags and a shared group" width="100%" />
 
 </div>
 
-<div align="center">
-  <img src="assets/screenshot.png" alt="PDF Organizer — grid view with tags, group members and notes" width="100%" />
-</div>
+## Why Scholia
 
----
+- **A fast PDF reader.** Tabs, outline, search, highlights, notes and drawings, all from the keyboard.
+- **Comments your group sees.** Select a passage, press `C`, and talk about it right beside the text. Math and pictures work.
+- **Ask AI about a passage.** Explain an equation or a figure without leaving the page, then keep the answer as a comment.
+- **A shared library.** Each folder can become a group. Invite people with a code, and tags, notes and files stay in sync.
+- **Works offline.** Everything is saved on your computer first and synced when you are back online.
 
-## Features
+## Download
 
-- Each directory containing PDFs becomes a group. Invite people with a join code
-  such as `PDFORG-S5G2-QFR2-45PR`.
-- Tags are shared with the group and show up as filter chips in the sidebar.
-  If two people add or remove the same tag at once, nothing conflicts.
-- Notes are attached to a file. Anyone in the group can read them, but only the
-  author can edit or delete one.
-- Live search across file names and tags. There is a sortable list view and a
-  grid view with page thumbnails.
-- Uploads run in the background with a progress bar. Tags and notes written
-  while offline are queued and sent with the next sync.
-- Each file has a status dot: green if the group has it, amber if it only
-  exists locally, blue while it is uploading.
-- Changes from other members arrive over a websocket, so tag and note updates
-  show up without a refresh.
-- Dark theme, saved window layout, and a list of recently opened files.
-
-All local features (folders, tags, notes, thumbnails, search) work without an
-account. You only need to sign in to share.
-
-## Installation
-
-Prebuilt binaries for Linux, macOS and Windows are on the
-[releases page](https://github.com/DragMaid/PDFOrganizer/releases).
-
-### Building from source
-
-```bash
-git clone https://github.com/DragMaid/PDFOrganizer.git
-cd PDFOrganizer
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-./build/PDFOrganizer
-```
-
-Requirements:
-
-| Dependency | Minimum | Notes |
-|---|---|---|
-| CMake | 3.21 | |
-| C++ compiler | GCC 10 / Clang 12 / MSVC 2019 | C++17 |
-| Qt | 6.2 | Core, Widgets, Sql, Concurrent, Network, WebSockets |
-| Qt PDF | 6.4 (optional) | Real page thumbnails instead of placeholders |
-| Python | 3.11 | Backend only |
-| PostgreSQL | 14 | Backend only |
-
-Ubuntu / Debian:
-
-```bash
-sudo apt install cmake ninja-build qt6-base-dev qt6-base-dev-tools \
-                 libqt6sql6-sqlite qt6-websockets-dev qt6-pdf-dev
-```
-
-macOS (Homebrew):
-
-```bash
-brew install cmake ninja qt@6
-export PATH="$(brew --prefix qt@6)/bin:$PATH"
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)"
-cmake --build build -j$(sysctl -n hw.logicalcpu)
-```
-
-Windows (MSVC + Qt installer):
-
-```powershell
-cmake -B build -G "Visual Studio 17 2022" -A x64 `
-      -DCMAKE_PREFIX_PATH="C:\Qt\6.x.x\msvc2022_64"
-cmake --build build --config Release
-```
-
-### Backend
-
-Sharing goes through a FastAPI service. See [`backend/README.md`](backend/README.md)
-for the full setup. In short:
-
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env          # set PDFORG_JWT_SECRET and the PDFORG_B2_* keys
-python init_db.py
-uvicorn app.main:app --port 8000
-```
-
-Then start the client, sign in, and enter the server address in the sign-in
-dialog. It can be changed later under Settings > Account.
-
-## Keyboard shortcuts
-
-| Shortcut | Action |
+| Platform | File |
 |---|---|
-| `Ctrl+O` | Add folder |
-| `Ctrl+1` / `Ctrl+2` | List view / grid view |
-| `Enter` or double-click | Open the selected PDF |
-| `Ctrl+Q` | Quit |
+| Linux | `Scholia-…-linux-x86_64.AppImage` |
+| macOS | `Scholia-…-macos-universal.dmg` |
+| Windows | `Scholia-…-windows-x64.zip` |
 
-## Architecture
+Get them from the [latest release](https://github.com/DragMaid/PDFOrganizer/releases/latest). Scholia tells you when a new version is out.
 
-```
-Qt desktop client                     FastAPI backend
-- scans local folders    HTTPS/JWT    - Postgres (files, tags, notes,
-- renders thumbnails     -------->      groups, members)
-- local SQLite cache     websocket    - Backblaze B2 uploads
-                                      - permission checks
-```
+The macOS build isn't notarized yet: the first time, allow it under **System Settings › Privacy & Security**.
 
-The client doesn't hold any shared credentials. It only knows the server
-address and a refresh token; the Postgres and Backblaze keys stay in the
-backend's environment. All network access in the client goes through
-`src/api/ApiClient`.
+## Get started
 
-Files are identified by the SHA-256 of their contents rather than their path.
-Two people with the same paper in different folders share its tags and notes,
-and each PDF is only uploaded once.
+1. Open Scholia and add a folder of PDFs (`Ctrl+O`), or open a single PDF.
+2. Read. Press `?` in the reader to see every shortcut.
+3. To read with others, sign in, then share a folder or join one with its code (`Ctrl+Shift+O`).
+4. To ask AI, select a passage and choose **Ask AI**. It uses Gemini's website on your computer by default (needs [uv](https://docs.astral.sh/uv/)), or your own Gemini, OpenAI or Anthropic key under **Settings › AI**.
 
-### Groups
+Everything except sharing works without an account.
 
-Every directory that directly contains a PDF is its own group, named after its
-path below the watched root. A file's group is determined by which directory it
-is in.
+## Documentation
 
-```
-Add /home/me/Papers
-├── thesis.pdf             ->  group "Papers"
-├── 2023/tax.pdf           ->  group "Papers/2023"
-├── 2023/vat.pdf           ->  group "Papers/2023"
-└── 2023/receipts/a.pdf    ->  group "Papers/2023/receipts"
-```
-
-Directories that only contain subdirectories don't get a group. Scanning is
-recursive, so subfolders are picked up automatically.
-
-The active group in the toolbar is the group of the currently selected file.
-With no file selected, the shared controls are disabled.
-
-| Action | Allowed for |
-|---|---|
-| Read files, tags and notes | Any member |
-| Add files, add/remove tags, write notes | Any member |
-| Edit or delete a note | Only the note's author. The group creator can't edit other people's notes |
-| Rename the group, invite/remove members, make someone else owner | Only the group owner |
-| Delete the group for everyone (restorable for 7 days) | Only the group owner |
-| Leave the group | Any member. An owner who leaves hands the group to the longest-standing member |
-
-Some details:
-
-- Duplicate names are disambiguated. `2023` under two roots shows as
-  `Papers/2023` and `Invoices/2023`; two roots with the same basename become
-  `Papers (Work)` and `Papers (Home)`.
-- Removing a watched folder never touches the files on disk, and it can be
-  undone. The app keeps the folder's tags and group links, so the status bar's
-  Undo button, or adding the folder again later, restores it as it was. The
-  confirmation dialog offers to also leave the folder's groups (off by
-  default). Leaving never takes a group away from the other members.
-- A deleted group is hidden from everyone for 7 days and can be restored by
-  its owner from File ▸ Deleted Groups. After that it is purged. Meanwhile,
-  each member's folder shows ⏸ and waits, so a restore reconnects it. A member
-  who doesn't want to wait can pick New Group from Folder there. That shares
-  their files and local tags as a new group they own; the deleted group's
-  notes stay behind.
-- Signing out clears the local id caches. On the next sign-in each directory is
-  matched back to the group of the same name you already own, so nothing gets
-  duplicated.
-
-### Conflict handling
-
-Tags and notes are handled differently.
-
-Tag operations are idempotent. Adding a tag that someone else just added
-succeeds and does nothing, and the same goes for removing one that's already
-gone. Tag names are unique case-insensitively in the database, so this is atomic
-rather than a read-then-write. The exception is renaming a tag to a name that
-already exists, which returns a conflict since merging would lose assignments.
-
-Note edits include the version the UI was showing. If the note changed in the
-meantime, the write is rejected and the dialog shows the text you were about to
-overwrite.
-
-Backend errors include a `message` field that the client displays as-is.
-
-### Code layout
-
-The client follows MVC with separate controllers:
-
-```
-MainWindow          assembles everything; wires signals & slots
-   │
-   ├── views/       FolderPanel · ListView · GridView · RecentView · dialogs
-   │                  emit signals upward, never touch the database
-   ├── controllers/ PdfController · TagController · FolderWatcher
-   │                  coordinate models, database and services
-   ├── models/      PdfModel · TagModel · FolderModel · SearchFilterProxy
-   │                  own in-memory data, view-agnostic
-   ├── delegates/   ListDelegate · GridDelegate · SyncBadge
-   ├── api/         ApiClient (REST + websocket) · ApiTypes
-   ├── database/    DatabaseManager (SQLite)
-   └── utils/       PdfOpener · ThumbnailGenerator · SearchFilterProxy
-```
-
-The UI uses Qt Widgets rather than QML, mainly for native dialogs and context
-menus, simpler deployment, and because it suits a list/grid-heavy interface.
-
-Folder scanning and thumbnail rendering run through `QtConcurrent::run` and
-return results on the main thread. Backend calls are all asynchronous.
-
-The local SQLite database stores per-machine data (watched folders, scan
-results, thumbnails, preferences) along with caches for file hashes, the backend
-ids they map to, and each directory's group.
-
-### API smoke test
-
-To check that the client and backend agree:
-
-```bash
-cmake -S . -B build -DBUILD_API_SMOKETEST=ON
-cmake --build build --target apiclient_smoketest
-./build/apiclient_smoketest http://localhost:8000
-```
+- [Features and shortcuts](docs/features.md)
+- [Build from source and run your own server](docs/building.md)
+- [How it works](docs/architecture.md)
 
 ## License
 
-MIT
+MIT. The math renderer bundles [MicroTeX](https://github.com/NanoMichael/MicroTeX) (MIT) and [TinyXML-2](https://github.com/leethomason/tinyxml2) (zlib); see `third_party/README.md`.

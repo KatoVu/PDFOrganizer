@@ -65,6 +65,10 @@ jobs:
         # `python -m` puts backend/ on sys.path so the tests can import `app`.
         run: uv run python -m pytest -q --junitxml=${{ runner.temp }}/backend-results.xml
 
+      - name: AI helper tests
+        # The reader's bridge to Gemini's website (webchat/), against a stand-in browser session.
+        run: uv run --no-project --python 3.12 --with playwright --with pytest python -m pytest -q tests/test_webchat_bridge.py
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
