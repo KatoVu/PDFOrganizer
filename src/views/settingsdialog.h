@@ -52,6 +52,7 @@ private:
     void showAiBrowser();
     void refreshAiStatus();
     void saveAiSettings();
+    void showAiProvider();
     void signInToAi();
     void setShortcut(const QString& id, const QKeySequence& key);
     void refreshShortcutTree();
@@ -72,6 +73,12 @@ private:
     QLabel*     m_shortcutNotice = nullptr;
     QHash<QString, QKeySequence> m_keys;
     QFormLayout* m_aiForm = nullptr;
+    QComboBox*  m_aiProvider = nullptr;
+    QFormLayout* m_aiApiForm = nullptr;
+    QLineEdit*  m_aiKey = nullptr;
+    QLineEdit*  m_aiModel = nullptr;
+    QWidget*    m_aiWebPart = nullptr;
+    QLabel*     m_aiIntro = nullptr;
     QComboBox*  m_aiBrowser = nullptr;
     QLineEdit*  m_aiChromePath = nullptr;
     QCheckBox*  m_aiShowBrowser = nullptr;

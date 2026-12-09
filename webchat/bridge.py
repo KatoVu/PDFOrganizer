@@ -59,10 +59,26 @@ TO_MARKDOWN = r"""
     if (rows.length) rows.splice(1, 0, rows[0].replace(/[^|]+/g, ' --- '));
     return block(rows.join('\n'));
   };
+  // Gemini draws math with KaTeX; its TeX source is on data-math or in KaTeX's annotation.
+  const tex = (node) => {
+    if (node.hasAttribute('data-math')) return node.getAttribute('data-math');
+    const note = node.querySelector('annotation[encoding="application/x-tex"]');
+    return note ? note.textContent : null;
+  };
   function walk(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-    if (node.nodeType !== Node.ELEMENT_NODE || skip.has(node.tagName)) return '';
-    const tag = node.tagName;
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const tag = node.tagName.toUpperCase();
+    if (skip.has(tag)) return '';
+    const cls = String(node.getAttribute('class') || '');
+    if (node.hasAttribute('data-math') || /(^|\s)(katex|katex-display|math-inline|math-block)(\s|$)/.test(cls) || tag === 'MATH') {
+      const source = tex(node);
+      if (source !== null && source.trim()) {
+        const display = /math-block|katex-display/.test(cls) || node.getAttribute('display') === 'block'
+          || !!node.querySelector('.katex-display');
+        return display ? `\n\n$$${source.trim()}$$\n\n` : `$${source.trim()}$`;
+      }
+    }
     if (tag === 'BR') return '\n';
     if (tag === 'STRONG' || tag === 'B') { const t = inline(node); return t.trim() ? `**${t.trim()}**` : t; }
     if (tag === 'EM' || tag === 'I') { const t = inline(node); return t.trim() ? `*${t.trim()}*` : t; }
@@ -224,6 +240,21 @@ class Bridge:
         return ""
 
 
+def well_formed(value: Any) -> Any:
+    """``value`` with every half of a broken surrogate pair replaced, so it can be typed and logged.
+
+    Text cut in the middle of a character outside the BMP (math letters such as U+1D446)
+    arrives from JSON as a lone surrogate, which UTF-8 cannot encode.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [well_formed(item) for item in value]
+    if isinstance(value, dict):
+        return {key: well_formed(item) for key, item in value.items()}
+    return value
+
+
 def fetch_camoufox(log: Callable[[str], None]) -> None:
     from camoufox.pkgman import CamoufoxNotInstalled, UnsupportedVersion, camoufox_path
 
@@ -279,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         for line in sys.stdin:
             if line.strip():
                 try:
-                    requests.put(json.loads(line))
+                    requests.put(well_formed(json.loads(line)))
                 except json.JSONDecodeError:
                     log(f"Ignoring a line that is not JSON: {line[:200]}")
         requests.put(None)

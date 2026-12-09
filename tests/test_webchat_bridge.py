@@ -1,5 +1,7 @@
 import queue
 
+import pytest
+
 from webchat.bridge import Bridge
 from webchat.errors import LoginRequiredError, SiteError
 
@@ -177,3 +179,40 @@ def test_images_go_with_the_question_and_a_refusal_is_reported():
     bridge.handle({**ask(2, "b"), "files": ["/tmp/blocked.png"]})
     bridge.poll()
     assert out[-1] == {"id": 2, "text": "re: open 2", "opened": True, "files_blocked": True}
+
+
+def test_math_comes_back_as_tex():
+    import shutil
+
+    from webchat.bridge import TO_MARKDOWN
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    html = """<div id=r><p>Roots are <span class="math-inline" data-math="x=\\frac{-b}{2a}"><span class="katex">x=−b2a</span></span> here.</p>
+    <div class="math-block" data-math="\\sum_i x_i"><span class="katex-display">∑ixi</span></div>
+    <p>Old style <span class="katex"><math><semantics><mi>y</mi><annotation encoding="application/x-tex">y^2</annotation></semantics></math><span class="katex-html">y2</span></span>.</p>
+    <p>Icon <svg><text>junk</text></svg>gone</p></div>"""
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(executable_path=shutil.which("chromium") or None)
+        except Exception as error:  # no browser on this machine
+            pytest.skip(f"no Chromium: {error}")
+        page = browser.new_page()
+        page.set_content(html)
+        markdown = page.locator("#r").evaluate(TO_MARKDOWN)
+        browser.close()
+    assert "$x=\\frac{-b}{2a}$" in markdown
+    assert "$$\\sum_i x_i$$" in markdown
+    assert "$y^2$" in markdown
+    assert "junk" not in markdown and "−b2a" not in markdown
+
+
+def test_broken_characters_are_repaired():
+    from webchat.bridge import well_formed
+
+    import json
+
+    request = json.loads('{"opening": "MRR = \\ud835\\udc46 and \\ud835", "files": ["a"]}')
+    fixed = well_formed(request)
+    assert fixed["opening"] == "MRR = \U0001d446 and \ufffd"
+    fixed["opening"].encode("utf-8")
+    assert fixed["files"] == ["a"]

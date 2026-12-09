@@ -526,6 +526,8 @@ QString styleSheet()
         QListView#mentionPopup::item:selected { background: #2b4060; color: #e0e3e8; }
         QPlainTextEdit#threadEditor:focus { border-color: #4d8eff; }
         QWidget#threadPictureStrip { background: transparent; }
+        QFrame#askSignedOut { background: #2a2820; border-bottom: 1px solid #3a3d42; }
+        QFrame#askSignedOut QLabel { color: #d8c99a; background: transparent; }
         QToolButton#threadPicture {
             background: #2a2d33;
             border: 1px solid #3f434a;

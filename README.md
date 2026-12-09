@@ -68,8 +68,13 @@
   computer: no API key, and the PDF Organizer server is not involved. One
   hidden Chromium, Chrome or Edge (or Camoufox), driven by a small Python helper
   with Playwright, gives each conversation a tab of its own and closes once the
-  last one is gone. Gemini answers signed out; sign in to Google under
-  Settings > AI to use your own account's limits.
+  last one is gone. Gemini answers signed out, but then it will not look at
+  pictures, so asking about a boxed area sends only its text; sign in to Google
+  from the Ask panel or Settings > AI to use your own account's limits and send
+  pictures.
+- Or have Ask AI answered through an API with your own key: Gemini, ChatGPT
+  (OpenAI) or Claude (Anthropic), chosen with its key and model in Settings >
+  AI. Requests go from your computer straight to that provider.
 - Select a passage and choose Ask AI or Explain: the passage gets a
   conversation of its own, marked by a sparkle beside it that spins while
   Gemini answers, and only it and its page are sent. Gemini answers up to three

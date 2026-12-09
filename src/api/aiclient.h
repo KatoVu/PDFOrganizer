@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -8,21 +9,28 @@
 #include <QStringList>
 #include <functional>
 
+class QNetworkAccessManager;
+class QNetworkReply;
 class QProcess;
 
-/// AI help on a paper, asked from this computer through Gemini's website in a
-/// browser signed in to the reader's Google account. A Python helper shipped
-/// inside the app (webchat.bridge) drives that browser with Playwright, one tab
-/// per conversation. The PDF Organizer server is never part of it.
+/// AI help on a paper, asked from this computer. By default through Gemini's
+/// website in a browser signed in to the reader's Google account: a Python helper
+/// shipped inside the app (webchat.bridge) drives it with Playwright, one tab per
+/// conversation. Or through the Gemini, OpenAI or Anthropic API with the reader's
+/// own key. The PDF Organizer server is never part of it.
 class AiClient : public QObject
 {
     Q_OBJECT
 
 public:
     enum class Browser { Chromium, Camoufox };
+    enum class Provider { GeminiWeb, GeminiApi, OpenAi, Anthropic };
 
     struct Settings
     {
+        Provider provider = Provider::GeminiWeb;
+        QString apiKey;   ///< for the provider chosen, unless it is the website
+        QString model;    ///< empty: defaultModel()
         Browser browser = Browser::Chromium;
         QString chromePath;   ///< empty: the first Chromium, Chrome or Edge found
         bool    showBrowser = false;
@@ -52,6 +60,16 @@ public:
 
     static Settings settings();
     static void     saveSettings(const Settings& settings);
+    /// What the reader calls it: Gemini, ChatGPT or Claude.
+    static QString  name(Provider provider);
+    static QString  name() { return name(settings().provider); }
+    static QString  defaultModel(Provider provider);
+    static QString  apiKey(Provider provider);
+    static QString  model(Provider provider);
+    /// The Gemini website in a local browser, rather than an API.
+    static bool     usesBrowser() { return settings().provider == Provider::GeminiWeb; }
+    /// An API provider is chosen but has no key yet.
+    static bool     needsKey();
     /// Signed in to Google through signIn(). Gemini also answers signed out, with tighter limits.
     static bool     signedIn();
     /// Gemini showed a sign-in wall instead of answering, so asking waits for signIn().
@@ -84,6 +102,10 @@ public:
     static Prompt chatPrompt(const QList<Turn>& turns, const QString& text, const QString& passage, bool paperSent);
     static Prompt explainPrompt(const QString& passage, const QString& context);
     static Prompt notePrompt(const QList<Turn>& turns, const QString& passage);
+    /// @p text with any half of a split surrogate pair (text cut inside a character such as 𝑆) replaced.
+    static QString wellFormed(QString text);
+    /// The answer in an API's reply, or empty with @p error set when it declined or gave none.
+    static QString apiAnswer(Provider provider, const QJsonObject& reply, QString* error);
 
 signals:
     void settingsChanged();
@@ -109,6 +131,9 @@ private:
     bool    start(QString* error);
     void    stop(const QString& reason);
     void    readAnswers();
+    void    answered(const QJsonObject& answer);
+    void    askApi(int id, const QJsonObject& request);
+    void    apiReplied(int id, QNetworkReply* reply, const QJsonArray& turns);
     void    failAll(const QString& message);
     void    setFlag(const char* key, bool value);
     QString stoppedMessage() const;
@@ -120,4 +145,8 @@ private:
     QList<QPair<QJsonObject, Waiting>> m_queue;
     QSet<QString>        m_paperChats;
     int                  m_nextId = 1;
+    /// What each API conversation has said so far, since an API keeps no tab: {role, text, images}.
+    QHash<QString, QJsonArray> m_history;
+    QNetworkAccessManager* m_network = nullptr;
+    QHash<int, QNetworkReply*> m_replies;
 };

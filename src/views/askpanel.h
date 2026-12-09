@@ -50,6 +50,7 @@ private:
         QString text;    ///< what Gemini was asked, or its answer
         QString shown;   ///< the question as its bubble shows it
         bool    left = false;
+        QString comment;   ///< the comment or summary note it was left as
     };
 
     struct Thread
@@ -103,6 +104,7 @@ private:
     void        clearLayout();
     void        scrollToEnd();
     void        signIn();
+    QString     signedOutText() const;
 
     ReaderPane*      m_pane;
     AnnotationStore* m_store;
@@ -115,6 +117,12 @@ private:
     QFrame*         m_setup = nullptr;
     QLabel*         m_setupText = nullptr;
     QPushButton*    m_signInButton = nullptr;
+    QLabel*         m_setupTitle = nullptr;
+    QLabel*         m_setupBody = nullptr;
+    QPushButton*    m_setupButton = nullptr;
+    QFrame*         m_signedOut = nullptr;
+    QLabel*         m_signedOutText = nullptr;
+    QPushButton*    m_signedOutButton = nullptr;
     QWidget*        m_header = nullptr;
     QPushButton*    m_back = nullptr;
     QLabel*         m_title = nullptr;
