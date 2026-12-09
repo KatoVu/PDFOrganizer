@@ -10,7 +10,7 @@
 ![Platforms](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 
-[**Download**](https://github.com/KatoVu/Scholia/releases/latest) · [Website](https://pdforganizer.pbh-dev.tech) · [Features](docs/features.md)
+[**Download**](https://github.com/KatoVu/Scholia/releases/latest) · [Website](https://scholia.pbh-dev.tech) · [Features](docs/features.md)
 
 <br />
 

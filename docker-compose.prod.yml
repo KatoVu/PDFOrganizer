@@ -65,7 +65,7 @@ services:
   # idempotent), then exits. `api` waits for it, so a failed schema step stops the rollout
   # before new code runs against it.
   migrate:
-    image: ${IMAGE_PREFIX:?}/pdforganizer-api:${IMAGE_TAG:?}
+    image: ${IMAGE_PREFIX:?}/scholia-api:${IMAGE_TAG:?}
     command: ["python", "init_db.py"]
     restart: "no"
     environment: *api-environment
@@ -78,7 +78,7 @@ services:
     logging: *logging
 
   api:
-    image: ${IMAGE_PREFIX:?}/pdforganizer-api:${IMAGE_TAG:?}
+    image: ${IMAGE_PREFIX:?}/scholia-api:${IMAGE_TAG:?}
     restart: unless-stopped
     environment: *api-environment
     depends_on:
@@ -94,7 +94,7 @@ services:
     logging: *logging
 
   site:
-    image: ${IMAGE_PREFIX:?}/pdforganizer-site:${IMAGE_TAG:?}
+    image: ${IMAGE_PREFIX:?}/scholia-site:${IMAGE_TAG:?}
     restart: unless-stopped
     networks: [traefik]
     labels:

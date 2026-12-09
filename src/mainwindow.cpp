@@ -1816,7 +1816,7 @@ void MainWindow::promptSignIn() {
   LoginDialog dlg(m_api, this);
   dlg.setServerUrl(
       m_db->getSetting(QStringLiteral("serverUrl"),
-                       QStringLiteral("https://pdforganizer.pbh-dev.tech"))
+                       QStringLiteral("https://api.scholia.pbh-dev.tech"))
           .toString());
   dlg.setEmail(m_db->getSetting(QStringLiteral("userEmail")).toString());
 

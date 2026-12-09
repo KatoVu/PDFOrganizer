@@ -105,8 +105,11 @@ echo "$new_tag" > .current-tag
 
 # Only this stack's images (labelled at build time) and only ones no container uses, so
 # the other sites' images are never touched.
-docker image prune --all --force \
-    --filter "label=org.opencontainers.image.vendor=pdforganizer" \
-    --filter "until=240h" >/dev/null
+# shortcut: also prunes images built before the rename to Scholia; drop pdforganizer once they are gone.
+for vendor in scholia pdforganizer; do
+    docker image prune --all --force \
+        --filter "label=org.opencontainers.image.vendor=${vendor}" \
+        --filter "until=240h" >/dev/null
+done
 
 echo "==> ${new_tag} is live"
