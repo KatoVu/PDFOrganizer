@@ -1,4 +1,4 @@
-# PDF Organizer — Backend
+# Scholia — Backend
 
 FastAPI service that owns everything shared: Postgres, Backblaze B2, and the
 rules about who may do what. The Qt client talks only to this API; it never
